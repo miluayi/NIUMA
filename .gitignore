@@ -7,10 +7,8 @@
 **/*.pyc
 04_program/tools/qt-e2e-venv/
 04_program/tools/pydeps/
-06_test/data/
-06_test/evidence/
-06_test/reports/
-06_test/工作目录/
+# Isolated test inputs, staging, data and regenerable test outputs (not published)
+/06_test/
 
 # CMake-generated files
 **/CMakeFiles/
@@ -40,9 +38,6 @@
 **/*.so
 **/*.dylib
 
-# Explicit exception: only reviewed, desensitized test fixtures belong here.
-!06_test/fixtures/
-!06_test/fixtures/**
 
 # Local delivery artifacts (keep the latest ZIP on disk)
 /05_product/*

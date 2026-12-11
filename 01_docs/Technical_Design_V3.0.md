@@ -1,10 +1,10 @@
 # NIUMA V3.0 当前技术设计
 
-更新：2026-09-25。本文件描述已构建的正式程序，不把历史重构计划当成已完成的架构。代码事实以 `../04_program/legacy_v2/` 和 `../04_program/CMakeLists.txt` 为准。
+更新：2026-12-11。本文件描述已构建的正式程序，不把历史重构计划当成已完成的架构。代码事实以 `../04_program/legacy_v2/` 和 `../04_program/CMakeLists.txt` 为准。
 
 ## 1. 构建与模块
 
-正式程序使用 C++17、Qt 5.15 Widgets/Sql/Concurrent、CMake 与 SQLite。入口为 `legacy_v2/src/main.cpp`，内部 target 保留为 `NiumaV3LegacyBaseline`，产品输出文件固定为 `Niuma.exe`。`legacy_v2/ui` 实现窗口、八个页面和弹窗；`application` 提供业务用例；`service` 处理任务目录、扫描、备份和信息文件；`database` 保存和查询 SQLite 数据；`models` 为数据模型；`resources` 内置样式、图标及字体。开发期预览源码不进入正式 target。
+正式程序使用 C++17、Qt 5.15 Widgets/Sql/Concurrent、CMake 与 SQLite。入口为 `legacy_v2/src/main.cpp`，内部 target 保留为 `NiumaV3LegacyBaseline`，产品输出文件固定为 `Niuma.exe`。`legacy_v2/ui` 实现窗口、八个页面、弹窗以及共用辅助组件（如 `SearchStatusBanner`、`DetailAttachmentPanel`）；`application` 提供业务用例（含顶栏全库检索 `GlobalSearchUseCase` 与后台工作目录体积统计）；`service` 处理任务目录、扫描、备份和信息文件；`database` 保存和查询 SQLite 数据；`models` 为数据模型；`resources` 内置样式、图标及字体。开发期预览源码不进入正式 target。
 
 当前工程保留部分旧版结构和命名；文档不宣称所有 UI 均已完成 DAO 隔离。正式 UI 使用已定稿样式，产品代码和 ZIP 名称不使用开发期方案名称。
 
@@ -39,7 +39,7 @@ WindowsChrome.cpp 作为独立静态库，使用配套 Qt5 Gui 私有开发接�
 
 备份 `.niuma` 是目录包，不是 ZIP；其数据库副本、配置、清单和可选的 `workdir/` 内容由 `BackupService` 管理。交付 ZIP 是另一种格式，仅含可执行程序和运行依赖。格式与回退步骤详见 [Backup_Recovery_V3.0.md](Backup_Recovery_V3.0.md)。
 
-正式构建使用根目录 `CMakePresets.json` 的 `v3-staging-debug` 与 `v3-staging-release`。`04_program/tests` 中的 CTest 源码应保留；生成的构建树、虚拟环境、测试数据库、旧抓图与日志可以重新生成，应与正式源码和产品区分。验证先运行相关 CTest，再运行完整 CTest，并检查 `QWidget::grab()` 抓图。Qt 抓图不能证明物理桌面输入或 Windows 系统级 DPI 行为。
+正式构建使用根目录 `CMakePresets.json` 的 `v3-staging-debug` 与 `v3-staging-release`。`04_program/tests` 中的 CTest 源码保留于工程中；本地构建与测试产生的 `04_program/build/` 与 `../06_test/` 目录已在 `.gitignore` 中排除，不发布到公开仓库，验证后可直接清理并按需重建。验证先运行相关 CTest，再运行完整 CTest，并检查 `QWidget::grab()` 抓图。Qt 抓图不能证明物理桌面输入或 Windows 系统级 DPI 行为。
 
 原生输入合同通过系统鼠标路径点击自己启动的进程，检查最小化；原生导航合同在新启动的窗口检查真实点击切换页面及搜索框聚焦。点击前核对鼠标命中的窗口所属 PID，避免操作其他应用。全局失焦依据事件实际接收控件判断，避免自定义原生边框的全局坐标偏差导致文本框点击后立即失焦。下拉框外观合同等待 Qt 显示动画结束后才检查可见状态。
 

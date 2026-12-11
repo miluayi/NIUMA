@@ -1,9 +1,14 @@
-# 本地交付
+# 交付产物与下载
 
-本目录本地仅保留最新交付包 `NIUMA-V3.1.5-20261031.zip`，运行文件固定为 `Niuma.exe`，版本 3.1.5。
+最新版本便携压缩包已在 GitHub Releases 公开发布，可直接下载使用：
 
-- ZIP：37,511,705 字节，64 项。
-- ZIP SHA-256：`102A9DED30B0D2C1F1E33003A10CB911061507C16FFE132A20FD4E77A311B6A5`。
-- 包内 EXE SHA-256：`F9AB927C11752EB5EA1E93C231FD203A258EBD782B6A5F19F40853E8E84CD2CF`。
+- **GitHub Releases 下载页**：[NIUMA v3.2.7](https://github.com/miluayi/NIUMA/releases/tag/v3.2.7)
+- **便携压缩包直链**：[NIUMA-V3.2.7-20261211.zip](https://github.com/miluayi/NIUMA/releases/download/v3.2.7/NIUMA-V3.2.7-20261211.zip)
 
-交付包属于生成产物，不上传公开源码仓库。本版移除正式软件中残留的 MiSans 嵌入与加载，改用 Windows 自带 Segoe UI 和微软雅黑回退，不附带字体文件。构建依赖见根目录 README，历史交付记录见 `02_process/task.md`。
+运行文件名固定为 `Niuma.exe`，当前版本 **3.2.7**（资源版本 `3.2.7.0`）：
+
+- ZIP 体积与条目：`62,484,810` 字节，65 项（含 `Niuma.exe`、61 个运行时 DLL/Qt 插件、`README.txt`、`FONT_NOTICES.txt`、`THIRD_PARTY_NOTICES.txt`）。
+- ZIP SHA-256：`9F7351A205128BBFC228FD6C7FF0A980ECBA6F17F90B9719541DAE2F2DAADC4C`。
+- 包内 `Niuma.exe`：`45,161,364` 字节，SHA-256：`0406416A49AA87BD3863EBE58C6E397E6247D977F6F975F15482D2D7AA88AE12`。
+
+`05_product/*.zip` 通过 `.gitignore` 保留在本地目录并通过 GitHub Releases 提供下载，不直接向 Git 提交历史仓库中写入二进制压缩包。程序已将 Segoe UI、Microsoft YaHei UI / Microsoft YaHei（微软雅黑）及 Segoe UI Symbol 字体嵌入 `Niuma.exe`，解压后免安装字体即可运行，字体与第三方图标许可见包内说明文件；历史交付记录见 `02_process/task.md`。

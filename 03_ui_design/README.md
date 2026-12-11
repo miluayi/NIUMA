@@ -16,7 +16,7 @@
 
 ## 运行真实交互窗口
 
-本目录与 `04_program/ui_preview` 记录早期方案 B 原型，包含当时的 MiSans 字体声明；当前正式软件已使用 Segoe UI 与微软雅黑系统字体，不再依赖字体原包。历史视觉回归材料属于定稿设计依据，继续保留；可再生测试抓图位于 `06_test`，不进入 Git。
+本目录与 `04_program/ui_preview` 记录早期方案 B 原型，包含当时的 MiSans 字体声明；当前正式软件已内置 Segoe UI、Microsoft YaHei UI / 微软雅黑及 Segoe UI Symbol 字体，不再依赖外部字包。历史视觉回归材料属于定稿设计依据，继续保留；本地运行生成的测试抓图位于 `.gitignore` 排除的 `06_test/`，不进入 Git。
 
 在仓库根目录执行：
 
@@ -26,4 +26,4 @@ C:\msys64\mingw64\bin\cmake.exe --build --preset ui-preview-debug --target Niuma
 & 'D:\project\08_workspace_v3\04_program\tools\run_preview.ps1'
 ```
 
-`04_program/tools/run_preview.ps1` 配置 Qt／MinGW 运行库路径，默认启动历史定稿预览。预览源码位于 `04_program/ui_preview/`，编译所需的 v2 原始工程位于 `D:\project\05_workspace_v2`；预览数据库仅位于 `06_test/data/ui-preview-debug/v2-preview-data-b/`，不连接正式数据。截图和预览报告写入 `06_test/evidence/ui-preview-debug/`，这些生成结果可清理重建。历史字体原包保留在本目录作为准备资料，正式程序不再内置该字体。正式产品位于 `05_product/`。
+`04_program/tools/run_preview.ps1` 配置 Qt／MinGW 运行库路径，默认启动历史定稿预览。预览源码位于 `04_program/ui_preview/`，预览运行时会在 `.gitignore` 忽略的 `06_test/` 下临时生成隔离数据库与截图输出，不连接正式数据且不进入公开仓库。历史字体原包保留在本地目录作为准备资料，正式程序已改用内置字体。最新便携安装包发布于 GitHub Releases，本地保存于 `05_product/`。
