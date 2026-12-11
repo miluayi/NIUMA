@@ -156,6 +156,12 @@ void TaskCreateDialog::setupUI()
     sourceCombo_->setEditable(true);
     sourceCombo_->setInsertPolicy(QComboBox::NoInsert);
     sourceCombo_->lineEdit()->setPlaceholderText(QStringLiteral("输入或选择来源"));
+    {
+        QCompleter *completer = new QCompleter(sourceCombo_->model(), sourceCombo_);
+        completer->setFilterMode(Qt::MatchContains);
+        completer->setCaseSensitivity(Qt::CaseInsensitive);
+        sourceCombo_->setCompleter(completer);
+    }
 
     QLabel *tagLabel = new QLabel(QStringLiteral("事项标签"), bodyFrame);
     tagCombo_ = new QComboBox(bodyFrame);
@@ -163,6 +169,12 @@ void TaskCreateDialog::setupUI()
     tagCombo_->setEditable(true);
     tagCombo_->setInsertPolicy(QComboBox::NoInsert);
     tagCombo_->lineEdit()->setPlaceholderText(QStringLiteral("输入或选择标签"));
+    {
+        QCompleter *completer = new QCompleter(tagCombo_->model(), tagCombo_);
+        completer->setFilterMode(Qt::MatchContains);
+        completer->setCaseSensitivity(Qt::CaseInsensitive);
+        tagCombo_->setCompleter(completer);
+    }
 
     formGrid->addWidget(sourceLabel, 2, 0);
     formGrid->addWidget(sourceCombo_, 3, 0);

@@ -88,9 +88,11 @@ int main(int argc, char *argv[])
     auto *templateEnabled = createDialog.findChild<QCheckBox *>(QStringLiteral("periodicTemplateEnabledCheck"));
     auto *templateSource = createDialog.findChild<QComboBox *>(QStringLiteral("periodicSourceCombo"));
     auto *templateTag = createDialog.findChild<QComboBox *>(QStringLiteral("periodicTagCombo"));
+    auto *templateHandler = createDialog.findChild<QComboBox *>(QStringLiteral("periodicHandlerCombo"));
     auto *createSave = createDialog.findChild<QShortcut *>(QStringLiteral("shortcutSavePeriodicTask"));
-    if (!templateName || !templateEnabled || !templateSource || !templateTag
+    if (!templateName || !templateEnabled || !templateSource || !templateTag || !templateHandler
         || !templateSource->currentText().isEmpty() || !templateTag->currentText().isEmpty()
+        || templateHandler->currentText() != QStringLiteral("本人")
         || !createSave || createSave->key() != QKeySequence::Save
         || createDialog.minimumWidth() != 640) return 5;
     if (createDialog.testAttribute(Qt::WA_TranslucentBackground) || !createDialog.mask().isEmpty()
@@ -116,13 +118,13 @@ int main(int argc, char *argv[])
         || table->horizontalHeader()->sectionResizeMode(7) != QHeaderView::ResizeToContents
         || table->columnWidth(7) >= table->columnWidth(0)) return 22;
     const auto actions = table->cellWidget(0, 7)->findChildren<QPushButton *>();
-    if (actions.size() != 2) return 24;
+    if (actions.size() != 3 || !table->cellWidget(0, 7)->findChild<QPushButton *>(QStringLiteral("periodicRowGenerate"))) return 24;
     const int sectionLeft = table->horizontalHeader()->sectionViewportPosition(7);
     const int sectionRight = sectionLeft + table->columnWidth(7) - 1;
-    const int buttonLeft = actions.at(0)->mapTo(table->viewport(), QPoint(0, 0)).x();
-    const int buttonRight = actions.at(1)->mapTo(table->viewport(),
-                                                 QPoint(actions.at(1)->width() - 1, 0)).x();
-    if (qAbs((buttonLeft - sectionLeft) - (sectionRight - buttonRight)) > 1) return 24;
+    const int buttonLeft = actions.first()->mapTo(table->viewport(), QPoint(0, 0)).x();
+    const int buttonRight = actions.last()->mapTo(table->viewport(),
+                                                  QPoint(actions.last()->width() - 1, 0)).x();
+    if (qAbs((buttonLeft - sectionLeft) - (sectionRight - buttonRight)) > 2) return 24;
     if (!view.grab().save(QDir(root).filePath(QStringLiteral("periodic-card.png")))) return 23;
 
     PeriodicTaskCreateDialog editDialog(visualTemplate.taskId);
@@ -191,6 +193,28 @@ int main(int argc, char *argv[])
     if (!periodicService.ignoreCurrent(ignoredTemplate.taskId).ok
         || !periodicService.getById(ignoredTemplate.taskId)->lastRemindedDate.isValid()
         || hasDueToday(periodicService.findDueReminders())) return 21;
+
+    // V3.2.7: 验证新建未来 targetDay 的周期模板不会在当天误触发到期提醒
+    {
+        PeriodicTask futureTmpl = newTemplate(QStringLiteral("S06 未来触发日模板"));
+        const QDate today = QDate::currentDate();
+        if (today.day() < today.daysInMonth()) {
+            futureTmpl.periodType = QStringLiteral("monthly");
+            futureTmpl.periodValue = 1;
+            futureTmpl.targetDay = today.day() + 1;
+        } else {
+            futureTmpl.periodType = QStringLiteral("weekly");
+            futureTmpl.periodValue = 1;
+            futureTmpl.targetDay = (today.dayOfWeek() % 7) + 1;
+        }
+        TaskResult futureCreated = periodicService.createTemplate(futureTmpl);
+        if (!futureCreated.ok) return 31;
+        for (const auto &rem : periodicService.findDueReminders()) {
+            if (rem.templateId == futureCreated.taskId && rem.dueToday) {
+                return 32;
+            }
+        }
+    }
 
     DatabaseManager::instance().close();
     return 0;

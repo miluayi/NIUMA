@@ -1,6 +1,8 @@
+#include <QAction>
 #include <QApplication>
 #include <QAbstractButton>
 #include <QComboBox>
+#include <QPushButton>
 #include <QDir>
 #include <QDialog>
 #include <QDate>
@@ -516,6 +518,33 @@ int main(int argc, char *argv[])
     if (model->rowCount() != 2
         || model->data(model->index(0, TaskTableModel::ColTaskNo)).toString() != QStringLiteral("20200101-000"))
         return 87;
+    // V3.2.7: 验证子页面退出搜索交互（回车检索 + 顶部搜索提示条一键退出 + 框内清除按钮还原）
+    {
+        auto *banner = view.findChild<QWidget *>(QStringLiteral("searchStatusBanner"));
+        auto *exitBtn = view.findChild<QPushButton *>(QStringLiteral("searchBannerExitBtn"));
+        auto *clearAction = search->findChild<QAction *>(QStringLiteral("taskSearchClearAction"));
+        if (!banner || !exitBtn || !clearAction) return 181;
+        status->setCurrentIndex(0);
+        app.processEvents();
+        const int beforeSearchTotal = pagination->total();
+        search->setText(QStringLiteral("20200101-002"));
+        QMetaObject::invokeMethod(search, "returnPressed");
+        app.processEvents();
+        if (!banner->isVisible() || !clearAction->isVisible()
+            || pagination->total() != 1 || model->rowCount() != 1) return 182;
+        exitBtn->click();
+        app.processEvents();
+        if (banner->isVisible() || !search->text().isEmpty()
+            || pagination->total() != beforeSearchTotal) return 183;
+        search->setText(QStringLiteral("20200101-002"));
+        QMetaObject::invokeMethod(search, "returnPressed");
+        app.processEvents();
+        if (!banner->isVisible() || pagination->total() != 1) return 184;
+        clearAction->trigger();
+        app.processEvents();
+        if (banner->isVisible() || !search->text().isEmpty()
+            || pagination->total() != beforeSearchTotal) return 185;
+    }
     if (!verifyCellSelection(table, TaskTableModel::ColTitle)) return 180;
     const int filterResult = verifyFilterContract(view, table);
     if (filterResult != 0) return filterResult;

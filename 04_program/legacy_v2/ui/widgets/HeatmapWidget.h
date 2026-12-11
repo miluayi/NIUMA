@@ -34,8 +34,11 @@ public:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
+    int computedCellSize(int totalWidth) const;
+    void syncMinimumHeight();
     /// 12×31 聚合网格：grid_[month][day]，month: 0-11，day: 0-30
     int grid_[12][31];
     /// 每月天数（1-based：daysInMonth_[0]=1月天数）

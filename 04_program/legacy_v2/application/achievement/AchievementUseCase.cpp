@@ -31,6 +31,11 @@ int persistAchievement(int taskId, Mutation mutate)
 }
 } // namespace
 
+QList<int> AchievementUseCase::distinctYears() const
+{
+    return AchievementDao(DatabaseManager::instance().database()).getDistinctYears();
+}
+
 QList<Achievement> AchievementUseCase::findByYear(int year) const
 {
     return AchievementDao(DatabaseManager::instance().database()).findByYear(year);
@@ -38,8 +43,15 @@ QList<Achievement> AchievementUseCase::findByYear(int year) const
 
 QList<AchievementListItem> AchievementUseCase::listByYear(int year) const
 {
-    const QList<Achievement> achievements = findByYear(year);
-    TaskDao tasks(DatabaseManager::instance().database());
+    return listByPeriod(year, WordExport::ReportPeriod::FullYear);
+}
+
+QList<AchievementListItem> AchievementUseCase::listByPeriod(int year, WordExport::ReportPeriod period) const
+{
+    const auto range = WordExport::periodDateRange(year, period);
+    QSqlDatabase db = DatabaseManager::instance().database();
+    const QList<Achievement> achievements = AchievementDao(db).findByDateRange(range.first, range.second);
+    TaskDao tasks(db);
     QList<AchievementListItem> items;
     items.reserve(achievements.size());
     for (const Achievement &achievement : achievements) {
@@ -52,11 +64,19 @@ QList<AchievementListItem> AchievementUseCase::listByYear(int year) const
 
 AchievementYearStats AchievementUseCase::stats(int year) const
 {
-    AchievementDao achievements(DatabaseManager::instance().database());
-    TaskDao tasks(DatabaseManager::instance().database());
-    return {achievements.countByYear(year), achievements.sumAmountByYear(year),
-            achievements.countKeyAchievementByYear(year),
-            tasks.countByStatus(QStringLiteral("已完成"))};
+    return statsForPeriod(year, WordExport::ReportPeriod::FullYear);
+}
+
+AchievementYearStats AchievementUseCase::statsForPeriod(int year, WordExport::ReportPeriod period) const
+{
+    const auto range = WordExport::periodDateRange(year, period);
+    QSqlDatabase db = DatabaseManager::instance().database();
+    AchievementDao achievements(db);
+    TaskDao tasks(db);
+    return {achievements.countByDateRange(range.first, range.second),
+            achievements.sumAmountByDateRange(range.first, range.second),
+            achievements.countKeyAchievementByDateRange(range.first, range.second),
+            tasks.countCompletedInDateRange(range.first, range.second)};
 }
 
 int AchievementUseCase::create(const Achievement &achievement) const
@@ -83,9 +103,15 @@ bool AchievementUseCase::remove(int achievementId) const
 
 WordExport::ExportResult AchievementUseCase::exportAnnualReport(int year, const QString &outputPath) const
 {
+    return exportReport(year, WordExport::ReportPeriod::FullYear, outputPath);
+}
+
+WordExport::ExportResult AchievementUseCase::exportReport(
+    int year, WordExport::ReportPeriod period, const QString &outputPath) const
+{
     const QString configJson = SettingsDao(DatabaseManager::instance().database()).getValue("export_config");
     const ExportConfig config = configJson.isEmpty()
         ? ExportConfig::defaultValue()
         : ExportConfig::fromJson(configJson);
-    return WordExport::exportAnnualReport(config, outputPath, year);
+    return WordExport::exportReport(config, outputPath, year, period);
 }

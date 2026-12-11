@@ -21,6 +21,7 @@ class QLabel;
 class QPushButton;
 class QTextEdit;
 class QFrame;
+class DetailAttachmentPanel;
 
 class ReferenceDetailDialog : public QDialog {
     Q_OBJECT
@@ -54,6 +55,7 @@ private:
     // 资料说明
     QTextEdit *descEdit_;
     QPushButton *openFolderBtn_;
+    DetailAttachmentPanel *attachmentPanel_ = nullptr;
 
     // 数据
     QString folderPath_;
@@ -63,6 +65,7 @@ private:
     QFrame* buildHeader();
     QFrame* buildBasicInfoSection();
     QFrame* buildDescriptionSection();
+    QFrame* buildAttachmentSection();
     QFrame* buildFooter();
     void loadData();
 

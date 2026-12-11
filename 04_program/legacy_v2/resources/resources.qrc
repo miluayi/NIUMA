@@ -8,5 +8,6 @@
         <file>icons/window-close.svg</file>
         <file>icons/app_check.svg</file>
         <file>icons/clear-red.svg</file>
+        <file>icons/search.svg</file>
     </qresource>
 </RCC>

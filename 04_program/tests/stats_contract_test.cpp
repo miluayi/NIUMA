@@ -95,7 +95,21 @@ int main(int argc, char *argv[])
     if (!total || !completed || !inProgress || !rate || total->text() != QStringLiteral("3")
         || completed->text() != QStringLiteral("1") || inProgress->text() != QStringLiteral("2")
         || rate->text() != QStringLiteral("33.3%") || !containsLabelText(view, QStringLiteral("S09 来源A"))
-        || !containsLabelText(view, QStringLiteral("2 项"))) return 8;
+        || !containsLabelText(view, QStringLiteral("2 项"))
+        || !containsLabelText(view, QStringLiteral("(66.7%)"))) return 8;
+    auto *overviewYear = view.findChild<QComboBox *>("statsYearCombo");
+    auto *overviewPeriod = view.findChild<QComboBox *>("statsPeriodCombo");
+    if (!overviewYear || !overviewPeriod || overviewYear->currentData().toInt() != 0) return 14;
+    overviewYear->setCurrentIndex(overviewYear->findData(year));
+    overviewPeriod->setCurrentIndex(1); // 第一季度
+    app.processEvents();
+    if (total->text() != QStringLiteral("3")) return 15;
+    overviewPeriod->setCurrentIndex(2); // 第二季度（无数据）
+    app.processEvents();
+    if (total->text() != QStringLiteral("0")) return 16;
+    overviewYear->setCurrentIndex(overviewYear->findData(0));
+    app.processEvents();
+    if (total->text() != QStringLiteral("3")) return 17;
 
     auto *populatedTabs = view.findChild<QTabWidget *>("statsTabs");
     populatedTabs->setCurrentIndex(1);
@@ -110,7 +124,10 @@ int main(int argc, char *argv[])
         || yearCombo->currentText() != QString::number(QDate::currentDate().year())) return 10;
     dimension->setCurrentIndex(1);
     app.processEvents();
-    if (!view.findChild<QWidget *>("statsHeatmapWidget")->isVisible()) return 11;
+    view.resize(1200, 760);
+    app.processEvents();
+    if (!view.findChild<QWidget *>("statsHeatmapWidget")->isVisible()
+        || !view.grab().save(QDir(root).filePath(QStringLiteral("stats-heatmap.png")))) return 11;
 
     if (!clearFixture()) return 12;
     view.refresh();

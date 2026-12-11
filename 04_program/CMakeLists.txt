@@ -13,6 +13,7 @@ set(NIUMA_LEGACY_CORE_SOURCES
     legacy_v2/application/stats/StatsUseCase.cpp
     legacy_v2/application/reference/ReferenceCommandUseCase.cpp
     legacy_v2/application/reference/ReferenceQueryUseCase.cpp
+    legacy_v2/application/search/GlobalSearchUseCase.cpp
     legacy_v2/application/task/TaskCommandUseCase.cpp
     legacy_v2/application/periodic/PeriodicTaskUseCase.cpp
     legacy_v2/application/home/HomeCommandUseCase.cpp
@@ -91,6 +92,7 @@ set(NIUMA_LEGACY_BACKEND_SOURCES
     legacy_v2/application/stats/StatsUseCase.cpp
     legacy_v2/application/reference/ReferenceCommandUseCase.cpp
     legacy_v2/application/reference/ReferenceQueryUseCase.cpp
+    legacy_v2/application/search/GlobalSearchUseCase.cpp
     legacy_v2/application/task/TaskCommandUseCase.cpp
     legacy_v2/application/periodic/PeriodicTaskUseCase.cpp
     legacy_v2/application/home/HomeCommandUseCase.cpp

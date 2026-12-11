@@ -29,8 +29,10 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option,
                    const QModelIndex &index) const override;
     static int categoryBadgeWidth(const QString &category);
-    // Standard category colors: 催/查/报/办 = purple/yellow/blue/green.
+    // Soft-tint semantic category palette: 催/查/报/办
     static QColor categoryBgColor(const QString &category);
+    static QColor categoryTextColor(const QString &category);
+    static QColor categoryAccentColor(const QString &category);
     static CopyTextLayout categoryTextLayout(const QRect &rect,const QString &category,qreal scale=1);
     CopyTextLayout copyTextLayout(const QStyleOptionViewItem &,const QModelIndex &) const override;
     static void paintCategoryBadge(QPainter *painter, const QRect &rect,

@@ -28,6 +28,42 @@ void rememberPeriodicTag(const QString &name) {
     TagDict entry;entry.name=name.trimmed();entry.sortOrder=9999;
     dao.insert(entry);
 }
+
+// 计算本次处理/忽略后应写入的周期锚点日期：
+// 若指定了 targetDay，且用户跨月/跨年晚了几天才处理，将锚点对齐到 <= today 的最近一次应执行日，
+// 避免下次 addMonths/addYears 直接跳过当月/当年周期。
+QDate cycleAnchorDate(const PeriodicTask &tmpl, const QDate &today)
+{
+    if (tmpl.targetDay <= 0) {
+        return today;
+    }
+    if (tmpl.periodType == QStringLiteral("weekly") && tmpl.targetDay >= 1 && tmpl.targetDay <= 7) {
+        const int back = (today.dayOfWeek() - tmpl.targetDay + 7) % 7;
+        return today.addDays(-back);
+    }
+    if (tmpl.periodType == QStringLiteral("monthly") && tmpl.targetDay >= 1 && tmpl.targetDay <= 31) {
+        const QDate thisMonth(today.year(), today.month(), qMin(tmpl.targetDay, today.daysInMonth()));
+        if (thisMonth <= today) {
+            return thisMonth;
+        }
+        const QDate prevMonth = today.addMonths(-1);
+        return QDate(prevMonth.year(), prevMonth.month(), qMin(tmpl.targetDay, prevMonth.daysInMonth()));
+    }
+    if (tmpl.periodType == QStringLiteral("yearly")) {
+        const int month = tmpl.targetDay / 100;
+        const int day = tmpl.targetDay % 100;
+        if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+            const QDate thisBase(today.year(), month, 1);
+            const QDate thisYear(today.year(), month, qMin(day, thisBase.daysInMonth()));
+            if (thisYear <= today) {
+                return thisYear;
+            }
+            const QDate prevBase(today.year() - 1, month, 1);
+            return QDate(today.year() - 1, month, qMin(day, prevBase.daysInMonth()));
+        }
+    }
+    return today;
+}
 }
 
 // ============================================================================
@@ -78,8 +114,8 @@ TaskResult PeriodicTaskService::createTaskFromTemplate(int periodicTaskId)
         return result;
     }
 
-    // 更新模板的 last_reminded_date 为今天
-    dao.updateLastRemindedDate(periodicTaskId, QDate::currentDate());
+    // 更新模板的 last_reminded_date（对齐当前周期锚点，避免晚处理时跳过下一周期）
+    dao.updateLastRemindedDate(periodicTaskId, cycleAnchorDate(tmpl.value(), QDate::currentDate()));
 
     Logger::instance().info(
         QStringLiteral("PeriodicTaskService::createTaskFromTemplate 成功: tmplId=%1 newTaskId=%2")
@@ -102,8 +138,8 @@ TaskResult PeriodicTaskService::ignoreCurrent(int periodicTaskId)
         return {false, QStringLiteral("周期任务模板不存在"), 0};
     }
 
-    // 更新 last_reminded_date 为今天，使下次提醒日期推进到下一周期
-    dao.updateLastRemindedDate(periodicTaskId, QDate::currentDate());
+    // 更新 last_reminded_date（对齐当前周期锚点，推进到下一周期）
+    dao.updateLastRemindedDate(periodicTaskId, cycleAnchorDate(tmpl.value(), QDate::currentDate()));
 
     Logger::instance().info(
         QStringLiteral("PeriodicTaskService::ignoreCurrent 成功: tmplId=%1 推进到下一周期").arg(periodicTaskId));

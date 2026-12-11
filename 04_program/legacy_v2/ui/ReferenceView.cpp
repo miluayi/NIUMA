@@ -10,7 +10,11 @@
 #include "ReferenceView.h"
 #include "widgets/RoundedCardBorder.h"
 #include "widgets/ListFilterControls.h"
+#include "widgets/SearchStatusBanner.h"
+#include "widgets/StyledMessageBox.h"
 #include "widgets/YearPicker.h"
+#include <QResizeEvent>
+#include <QShowEvent>
 
 #include <QComboBox>
 #include <QDateEdit>
@@ -100,14 +104,14 @@ void ReferenceView::setupUI()
     QLabel *titleLabel = new QLabel(QStringLiteral("参考资料"), this);
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     titleLayout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(
         QStringLiteral("归纳整理工作中常用的各类文件资料"), this);
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel->setFont(subtitleFont);
-    subtitleLabel->setStyleSheet("color:#0F172A;");
+    subtitleLabel->setStyleSheet("color:#475569;");
     titleLayout->addWidget(subtitleLabel);
 
     headerLayout->addLayout(titleLayout);
@@ -189,6 +193,12 @@ void ReferenceView::setupFilterBar()
         "  padding:7px 11px;"
         "}"
     );
+    SearchEditClearHelper::install(
+        searchEdit_,
+        QStringLiteral("referenceSearchClearAction"),
+        [this]() { onClearSearch(); },
+        [this]() { return !filter_.keyword.isEmpty(); });
+    connect(searchEdit_, &QLineEdit::returnPressed, this, &ReferenceView::onSearchClicked);
     filterLayout->addWidget(searchEdit_);
 
     // 来源下拉（固定宽度）
@@ -342,6 +352,12 @@ void ReferenceView::setupTable()
     cardLayout->setContentsMargins(1, 1, 1, 1);
     cardLayout->setSpacing(0);
 
+    // 搜索态顶部提示条
+    searchBanner_ = new SearchStatusBanner(cardFrame);
+    connect(searchBanner_->exitButton(), &QPushButton::clicked,
+            this, &ReferenceView::onClearSearch);
+    cardLayout->addWidget(searchBanner_);
+
     // QTableView
     tableView_ = new CopyableTableView(cardFrame);
     tableView_->setObjectName("referenceTable");
@@ -400,6 +416,11 @@ void ReferenceView::setupTable()
     header->setHighlightSections(false);
     header->setDefaultAlignment(Qt::AlignCenter);
     header->setMinimumSectionSize(60);
+    connect(header, &QHeaderView::sectionResized, this, [this](int logicalIndex, int, int) {
+        if (!adjustingColumns_ && logicalIndex == ColName) {
+            userResizedName_ = true;
+        }
+    });
 
     tableView_->verticalHeader()->setVisible(false);
     tableView_->verticalHeader()->setDefaultSectionSize(48);
@@ -419,8 +440,8 @@ void ReferenceView::setupTable()
     emptyLabel_->setAlignment(Qt::AlignCenter);
     emptyLabel_->setStyleSheet(
         "QLabel {"
-        "  color:#0F172A;"
-        "  font-size:15px;"
+        "  color:#64748B;"
+        "  font-size:14px;"
         "  background:transparent;"
         "  border:none;"
         "}"
@@ -428,6 +449,22 @@ void ReferenceView::setupTable()
     emptyLabel_->hide();
     emptyLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
     emptyLabel_->setGeometry(tableView_->viewport()->rect());
+
+    emptyClearBtn_ = new QPushButton(QStringLiteral("清除搜索词，返回全部结果"), tableView_->viewport());
+    emptyClearBtn_->setObjectName("referenceEmptyClearBtn");
+    emptyClearBtn_->setCursor(Qt::PointingHandCursor);
+    emptyClearBtn_->setStyleSheet(
+        "QPushButton {"
+        "  background:#EFF6FF;"
+        "  color:#2463EB;"
+        "  border:1px solid #BFDBFE;"
+        "  border-radius:8px;"
+        "  padding:6px 14px;"
+        "  font-size:13px;"
+        "}"
+        "QPushButton:hover { background:#DBEAFE; }");
+    emptyClearBtn_->hide();
+    connect(emptyClearBtn_, &QPushButton::clicked, this, &ReferenceView::onClearSearch);
 
     // 分页控件
     pagination_ = new PaginationWidget(cardFrame);
@@ -445,7 +482,11 @@ void ReferenceView::setupTable()
 bool ReferenceView::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == tableView_->viewport() && event->type() == QEvent::Resize) {
-        emptyLabel_->setGeometry(tableView_->viewport()->rect());
+        if (emptyLabel_) {
+            emptyLabel_->setGeometry(tableView_->viewport()->rect());
+        }
+        positionEmptyClearButton();
+        stretchNameColumn();
     }
     if (watched == tableView_->viewport() && event->type() == QEvent::Wheel) {
         auto *wheel = static_cast<QWheelEvent *>(event);
@@ -466,15 +507,56 @@ void ReferenceView::setColumnWidths()
     if (!tableView_) {
         return;
     }
+    adjustingColumns_ = true;
     tableView_->setColumnWidth(ColRefNo, 140);      // 编号
-    tableView_->setColumnWidth(ColName, 320);       // 资料名称
+    tableView_->setColumnWidth(ColName, 320);       // 资料名称（宽屏自动伸展）
     tableView_->setColumnWidth(ColSource, 120);     // 来源
     tableView_->setColumnWidth(ColTag, 120);        // 标签
     tableView_->setColumnWidth(ColCreateTime, 140); // 创建时间
+    adjustingColumns_ = false;
 
-    // 设置最小列宽确保标题完整显示
     QHeaderView *header = tableView_->horizontalHeader();
     header->setMinimumSectionSize(60);
+    stretchNameColumn();
+}
+
+void ReferenceView::stretchNameColumn()
+{
+    if (!tableView_ || userResizedName_) return;
+    const int viewportWidth = tableView_->viewport()->width();
+    if (viewportWidth <= 0) return;
+    int otherWidth = 0;
+    for (int col = 0; col < ColCount; ++col) {
+        if (col != ColName) otherWidth += tableView_->columnWidth(col);
+    }
+    const int targetWidth = qMax(320, viewportWidth - otherWidth);
+    if (tableView_->columnWidth(ColName) != targetWidth) {
+        adjustingColumns_ = true;
+        tableView_->setColumnWidth(ColName, targetWidth);
+        adjustingColumns_ = false;
+    }
+}
+
+void ReferenceView::positionEmptyClearButton()
+{
+    if (!tableView_ || !emptyClearBtn_) return;
+    emptyClearBtn_->adjustSize();
+    const QRect vp = tableView_->viewport()->rect();
+    const int x = (vp.width() - emptyClearBtn_->width()) / 2;
+    const int y = vp.height() / 2 + 24;
+    emptyClearBtn_->move(qMax(0, x), qMax(0, y));
+}
+
+void ReferenceView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    stretchNameColumn();
+}
+
+void ReferenceView::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    stretchNameColumn();
 }
 
 // ============================================================================
@@ -549,13 +631,12 @@ void ReferenceView::applyFilterToModel()
         sourceItem->setForeground(QColor("#0F172A"));
         row.append(sourceItem);
 
-        // 标签（居中，灰色 tag 样式）
+        // 标签（去除整格灰带，无标签时不填底色，有标签使用克制中性文字）
         QStandardItem *tagItem = new QStandardItem(ref.tag);
         tagItem->setTextAlignment(Qt::AlignCenter);
         tagItem->setFont(bodyFont);
         tagItem->setEditable(false);
-        tagItem->setBackground(QColor("#F1F5F9"));
-        tagItem->setForeground(QColor("#0F172A"));
+        tagItem->setForeground(ref.tag.trimmed().isEmpty() ? QColor("#94A3B8") : QColor("#334155"));
         row.append(tagItem);
 
         // 创建时间（居中, yyyy-MM-dd）
@@ -581,17 +662,33 @@ void ReferenceView::applyFilterToModel()
 
 void ReferenceView::updateEmptyState(int total)
 {
+    if (searchBanner_) {
+        searchBanner_->updateState(filter_.keyword, total);
+    }
+    SearchEditClearHelper::refreshVisibility(searchEdit_);
+
     if (total == 0) {
-        emptyLabel_->setText(QStringLiteral("没有符合当前筛选条件的资料"));
+        const bool hasFilter = !filter_.keyword.isEmpty() || !filter_.source.isEmpty()
+            || !filter_.tag.isEmpty() || filter_.year > 0 || dateRangeEdited_;
+        emptyLabel_->setText(hasFilter
+            ? QStringLiteral("没有符合当前筛选条件的资料")
+            : QStringLiteral("暂无参考资料，点击右上角「＋ 新建资料」添加第一份资料"));
         // 保持 tableView_ 可见（标题行常显），仅隐藏分页
         tableView_->show();
         emptyLabel_->show();
         emptyLabel_->raise();
+        if (emptyClearBtn_) {
+            emptyClearBtn_->setVisible(!filter_.keyword.isEmpty());
+            positionEmptyClearButton();
+            emptyClearBtn_->raise();
+        }
         pagination_->hide();
     } else {
         tableView_->show();
         emptyLabel_->hide();
+        if (emptyClearBtn_) emptyClearBtn_->hide();
         pagination_->show();
+        stretchNameColumn();
     }
 }
 
@@ -627,6 +724,35 @@ void ReferenceView::onSearchClicked()
     filter_.startDate = useRange ? startDateEdit_->date() : QDate();
     filter_.endDate = useRange ? endDateEdit_->date() : QDate();
     onFilterChanged();
+}
+
+void ReferenceView::searchFor(const QString &keyword, bool allYears)
+{
+    if (allYears && yearCombo_) {
+        const int allIdx = yearCombo_->findData(0);
+        if (allIdx >= 0 && yearCombo_->currentIndex() != allIdx) {
+            const QSignalBlocker blocker(yearCombo_);
+            yearCombo_->setCurrentIndex(allIdx);
+            ListFilterControls::syncYearRange(yearCombo_, startDateEdit_, endDateEdit_);
+            dateRangeEdited_ = false;
+        }
+    }
+    searchEdit_->setText(keyword);
+    onSearchClicked();
+}
+
+void ReferenceView::onClearSearch()
+{
+    if (searchEdit_ && !searchEdit_->text().isEmpty()) {
+        searchEdit_->clear();
+    }
+    if (!filter_.keyword.isEmpty()) {
+        filter_.keyword.clear();
+        filter_.page = 1;
+        applyFilterToModel();
+    } else {
+        SearchEditClearHelper::refreshVisibility(searchEdit_);
+    }
 }
 
 void ReferenceView::onYearChanged()
@@ -681,6 +807,8 @@ void ReferenceView::onOpenDirClicked()
     QString workDir = fileService.getWorkDir();
     if (workDir.isEmpty()) {
         Logger::instance().warn(QStringLiteral("ReferenceView: 工作目录未设置"));
+        StyledMessageBox::warning(this, QStringLiteral("提示"),
+                                  QStringLiteral("尚未设置工作目录，请先在「设置中心」配置工作目录。"));
         return;
     }
     QString refDir = workDir + "/" + FileService::kDirReference;

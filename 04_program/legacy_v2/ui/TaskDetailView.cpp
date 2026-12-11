@@ -15,10 +15,12 @@
 
 #include "TaskDetailView.h"
 #include "AppTheme.h"
+#include "widgets/DetailAttachmentPanel.h"
 #include "widgets/DetailTitleLabel.h"
 #include "widgets/CategoryBadge.h"
 
 #include <QAbstractItemModel>
+#include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -95,9 +97,17 @@ const char kDetailDeleteAction[] =
 class TimelineDelegate : public QStyledItemDelegate, public CopyTextProvider {
 public:
     using DeleteCallback = std::function<void(int)>;
+    static QFont scaledTimelineFont(const QStyleOptionViewItem &option, int basePixelSize)
+    {
+        QFont font = option.font;
+        const int appPx = qApp ? qApp->property("appUiFontPixelSize").toInt() : 0;
+        const qreal scale = appPx > 0 ? appPx / 14.0 : 1.0;
+        font.setPixelSize(qMax(10, qRound(basePixelSize * scale)));
+        return font;
+    }
+
     CopyTextLayout copyTextLayout(const QStyleOptionViewItem &option,const QModelIndex &index) const override {
-        QFont font(QStringLiteral("Segoe UI"),10);
-        font.setStyleName(QStringLiteral("Normal"));
+        const QFont font = scaledTimelineFont(option, 13);
         return {index.data().toString(),font,option.rect.adjusted(24,24,showDeleteButton_ ? -36 : -8,-4),
                 Qt::AlignLeft|Qt::AlignTop,true,4};
     }
@@ -142,8 +152,7 @@ public:
 
         // 时间文字
         QString timeText = index.data(Qt::UserRole).toString();
-        QFont timeFont(QStringLiteral("Segoe UI"), 9);
-        timeFont.setStyleName(QStringLiteral("Normal"));
+        const QFont timeFont = scaledTimelineFont(option, 12);
         painter->setFont(timeFont);
         painter->setPen(QColor(0x94, 0xA3, 0xB8));
         QRect timeRect(textX, rect.top() + 4, textWidth, 18);
@@ -151,8 +160,7 @@ public:
 
         // 内容文字（自动换行）
         QString content = index.data(Qt::DisplayRole).toString();
-        QFont contentFont(QStringLiteral("Segoe UI"), 10);
-        contentFont.setStyleName(QStringLiteral("Normal"));
+        const QFont contentFont = scaledTimelineFont(option, 13);
         QRect contentRect(textX, rect.top() + 24, textWidth, rect.height() - 28);
         if (!content.isEmpty()) {
             QTextDocument doc;
@@ -203,8 +211,7 @@ public:
         }
 
         QTextDocument doc;
-        QFont contentFont(QStringLiteral("Segoe UI"), 10);
-        contentFont.setStyleName(QStringLiteral("Normal"));
+        const QFont contentFont = scaledTimelineFont(option, 13);
         doc.setDefaultFont(contentFont);
         doc.setPlainText(content);
         doc.setTextWidth(textWidth);
@@ -538,24 +545,15 @@ QFrame* TaskDetailView::buildAttachmentSection()
         "border-radius: 12px; }");
     QVBoxLayout *layout = new QVBoxLayout(section);
     layout->setContentsMargins(Spacing::XL, Spacing::LG, Spacing::XL, Spacing::LG);
-    layout->setSpacing(Spacing::SM);
+    layout->setSpacing(0);
 
-    // 区块标题
-    QHBoxLayout *titleRow = new QHBoxLayout();
-    titleRow->setSpacing(Spacing::SM);
-    QLabel *title = new QLabel(QStringLiteral("\u4efb\u52a1\u9644\u4ef6"), section);  // 任务附件
-    title->setStyleSheet("font-size: 14px; font-weight: 400; color: #0F172A; border: none;");
-    titleRow->addWidget(title);
-    layout->addLayout(titleRow);
-
-    // 附件名称显示
-    attachmentLabel_ = new QLabel(section);
-    attachmentLabel_->setWordWrap(true);
-    attachmentLabel_->setStyleSheet(
-        "QLabel { background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; "
-        "padding: 10px 12px; font-size: 14px; color: #0F172A; }");
-    attachmentLabel_->setTextFormat(Qt::PlainText);
-    layout->addWidget(attachmentLabel_);
+    attachmentPanel_ = new DetailAttachmentPanel(QStringLiteral("任务附件"), section);
+    attachmentPanel_->onFilesAdded = [this](const QStringList &addedNames) {
+        Logger::instance().info(QStringLiteral("TaskDetailView: 添加附件 taskId=%1, files=%2")
+                                    .arg(taskId_).arg(addedNames.join(QStringLiteral(", "))));
+        emit taskUpdated();
+    };
+    layout->addWidget(attachmentPanel_);
 
     return section;
 }
@@ -600,6 +598,10 @@ QFrame* TaskDetailView::buildRemarksSection()
     });
     remarksList_->setItemDelegate(remarkDelegate);
 
+    remarksEmptyLabel_ = new QLabel(QStringLiteral("暂无备注，可在下方输入办理进展并回车添加"), section);
+    remarksEmptyLabel_->setStyleSheet("font-size: 13px; color: #64748B; padding: 8px 0; border: none;");
+    remarksEmptyLabel_->hide();
+    layout->addWidget(remarksEmptyLabel_);
     layout->addWidget(remarksList_);
 
     // 底部输入框 + 添加按钮
@@ -669,6 +671,10 @@ QFrame* TaskDetailView::buildHistorySection()
     // 历史用只读委托（无删除按钮）
     historyList_->setItemDelegate(new TimelineDelegate(false, historyList_));
 
+    historyEmptyLabel_ = new QLabel(QStringLiteral("暂无操作记录"), section);
+    historyEmptyLabel_->setStyleSheet("font-size: 13px; color: #64748B; padding: 8px 0; border: none;");
+    historyEmptyLabel_->hide();
+    layout->addWidget(historyEmptyLabel_);
     layout->addWidget(historyList_);
 
     return section;
@@ -831,8 +837,8 @@ void TaskDetailView::loadTaskData()
                                 : QStringLiteral("-"));
     const int daysLeft = QDate::currentDate().daysTo(task.deadline);
     const bool colorDeadline = task.status == QStringLiteral("进行中") && task.deadline.isValid();
-    const char *deadlineColor = colorDeadline && daysLeft <= 1 ? "#FF0000"
-        : colorDeadline && daysLeft <= 3 ? "#FAAD14" : "#0F172A";
+    const char *deadlineColor = colorDeadline && daysLeft <= 1 ? "#DC2626"
+        : colorDeadline && daysLeft <= 3 ? "#D97706" : "#111827";
     deadlineValue_->setStyleSheet(QStringLiteral("color:%1; font-size:14px;").arg(deadlineColor));
     processingDaysValue_->setText(task.processingDays > 0
                                       ? QStringLiteral("%1 \u5929").arg(task.processingDays)  // X 天
@@ -844,44 +850,8 @@ void TaskDetailView::loadTaskData()
                                 : task.description);
 
     // ---- 任务附件 ----
-    if (attachmentLabel_) {
-        if (task.folderPath.isEmpty()) {
-            // 无附件文件夹记录
-            attachmentLabel_->setText(QStringLiteral("\uff08\u6682\u65e0\u9644\u4ef6\uff09"));  // （暂无附件）
-            attachmentLabel_->setStyleSheet(
-                "QLabel { background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; "
-                "padding: 10px 12px; font-size: 14px; color: #0F172A; }");
-        } else if (!QDir(task.folderPath).exists()) {
-            // 附件文件夹不存在（可能未随软件迁移或工作目录变更未修复）
-            attachmentLabel_->setText(QStringLiteral(
-                "\u26a0 \u9644\u4ef6\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\uff0c\u53ef\u80fd\u672a\u968f\u8f6f\u4ef6\u8fc1\u79fb\n"
-                "\u8def\u5f84\uff1a%1").arg(task.folderPath));  // ⚠ 附件文件夹不存在，可能未随软件迁移\n路径：xxx
-            attachmentLabel_->setStyleSheet(
-                "QLabel { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; "
-                "padding: 10px 12px; font-size: 14px; color: #DC2626; }");
-        } else {
-            // 附件文件夹存在：列出内容
-            QDir dir(task.folderPath);
-            QStringList attachmentNames;
-            QFileInfoList entries = dir.entryInfoList(
-                QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
-                QDir::DirsFirst);
-            for (const QFileInfo &fi : entries) {
-                if (fi.isDir()) {
-                    attachmentNames.append(QStringLiteral("\u3010\u6587\u4ef6\u5939\u3011%1").arg(fi.fileName()));  // 【文件夹】
-                } else {
-                    attachmentNames.append(fi.fileName());
-                }
-            }
-            if (attachmentNames.isEmpty()) {
-                attachmentLabel_->setText(QStringLiteral("\uff08\u6682\u65e0\u9644\u4ef6\uff09"));  // （暂无附件）
-            } else {
-                attachmentLabel_->setText(attachmentNames.join(QStringLiteral("\n")));
-            }
-            attachmentLabel_->setStyleSheet(
-                "QLabel { background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; "
-                "padding: 10px 12px; font-size: 14px; color: #0F172A; }");
-        }
+    if (attachmentPanel_) {
+        attachmentPanel_->setFolder(task.folderPath, task.hasSubdirs);
     }
 }
 
@@ -890,6 +860,10 @@ void TaskDetailView::loadRemarks()
     remarksList_->clear();
 
     const QList<TaskRemark> remarks = TaskDetailUseCase().findRemarks(taskId_);
+    if (remarksEmptyLabel_) {
+        remarksEmptyLabel_->setVisible(remarks.isEmpty());
+    }
+    remarksList_->setVisible(!remarks.isEmpty());
 
     for (const TaskRemark &remark : remarks) {
         auto *item = new QListWidgetItem(remarksList_);
@@ -904,6 +878,10 @@ void TaskDetailView::loadHistory()
     historyList_->clear();
 
     const QList<OperationLog> logs = TaskDetailUseCase().findHistory(taskId_);
+    if (historyEmptyLabel_) {
+        historyEmptyLabel_->setVisible(logs.isEmpty());
+    }
+    historyList_->setVisible(!logs.isEmpty());
 
     for (const OperationLog &log : logs) {
         // 组合显示：[action中文] description
@@ -1095,6 +1073,14 @@ void TaskDetailView::onAddRemark()
 void TaskDetailView::onRemarkDeleted(int remarkId)
 {
     if (remarkId <= 0) {
+        return;
+    }
+
+    const int answer = StyledMessageBox::question(
+        this, QStringLiteral("删除备注"),
+        QStringLiteral("确定删除这条备注吗？删除后无法恢复。"),
+        QStringLiteral("确认删除"), QStringLiteral("取消"));
+    if (answer != StyledMessageBox::Yes) {
         return;
     }
 

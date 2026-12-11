@@ -219,13 +219,13 @@ QFrame* SettingsView::buildHeader()
     QLabel *titleLabel = new QLabel(QStringLiteral("设置中心"), header);
     titleLabel->setObjectName("settingsTitle");
     titleLabel->setFont(QFont(QStringLiteral("Segoe UI"), 22, QFont::Normal));
-    titleLabel->setStyleSheet("color:#0F172A; border:none;");
+    titleLabel->setStyleSheet("color:#111827; border:none;");
     layout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(QStringLiteral("管理应用配置和导出选项"), header);
     subtitleLabel->setObjectName("settingsSubtitle");
     subtitleLabel->setFont(QFont(QStringLiteral("Segoe UI"), 14));
-    subtitleLabel->setStyleSheet("color:#0F172A; border:none;");
+    subtitleLabel->setStyleSheet("color:#475569; border:none;");
     layout->addWidget(subtitleLabel);
 
     return header;
@@ -338,6 +338,7 @@ QFrame* SettingsView::buildDictManagementCard()
     sourceLayout->addLayout(sourceInputRow);
 
     connect(addSourceBtn, &QPushButton::clicked, this, &SettingsView::onAddSource);
+    connect(sourceInput_, &QLineEdit::returnPressed, this, &SettingsView::onAddSource);
 
     // ---- 标签管理列 ----
     QFrame *tagCol = new QFrame(card);
@@ -387,6 +388,7 @@ QFrame* SettingsView::buildDictManagementCard()
     tagLayout->addLayout(tagInputRow);
 
     connect(addTagBtn, &QPushButton::clicked, this, &SettingsView::onAddTag);
+    connect(tagInput_, &QLineEdit::returnPressed, this, &SettingsView::onAddTag);
     connect(tagScopeCombo_,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this] {
         tagInput_->clear();
         tagInput_->setPlaceholderText(QStringLiteral("输入%1").arg(tagScopeCombo_->currentText()));
@@ -432,6 +434,7 @@ QFrame* SettingsView::buildDictManagementCard()
     handlerLayout->addLayout(handlerInputRow);
 
     connect(addHandlerBtn, &QPushButton::clicked, this, &SettingsView::onAddHandler);
+    connect(handlerInput_, &QLineEdit::returnPressed, this, &SettingsView::onAddHandler);
 
     cols->addWidget(sourceCol, 1);
     cols->addWidget(tagCol, 1);

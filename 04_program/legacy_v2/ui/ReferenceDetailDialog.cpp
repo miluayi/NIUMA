@@ -12,6 +12,7 @@
 
 #include "ReferenceDetailDialog.h"
 #include "AppTheme.h"
+#include "widgets/DetailAttachmentPanel.h"
 #include "widgets/DetailTitleLabel.h"
 
 #include <QDesktopServices>
@@ -78,6 +79,7 @@ void ReferenceDetailDialog::setupUI()
     mainLayout->addWidget(buildHeader());
     mainLayout->addWidget(buildBasicInfoSection());
     mainLayout->addWidget(buildDescriptionSection());
+    mainLayout->addWidget(buildAttachmentSection());
     mainLayout->addStretch();
     mainLayout->addWidget(buildFooter());
 }
@@ -208,6 +210,20 @@ QFrame* ReferenceDetailDialog::buildDescriptionSection()
     return section;
 }
 
+QFrame* ReferenceDetailDialog::buildAttachmentSection()
+{
+    QFrame *section = new QFrame(this);
+    section->setObjectName("referenceAttachmentSection");
+    section->setStyleSheet("#referenceAttachmentSection { background: #FFFFFF; border: none; }");
+    auto *layout = new QVBoxLayout(section);
+    layout->setContentsMargins(Spacing::XXL, 0, Spacing::XXL, Spacing::XL);
+    layout->setSpacing(0);
+
+    attachmentPanel_ = new DetailAttachmentPanel(QStringLiteral("资料文件"), section);
+    layout->addWidget(attachmentPanel_);
+    return section;
+}
+
 QFrame* ReferenceDetailDialog::buildFooter()
 {
     QFrame *footer = new QFrame(this);
@@ -289,6 +305,9 @@ void ReferenceDetailDialog::loadData()
     descEdit_->setPlainText(ref.description.isEmpty()
                                 ? QStringLiteral("（暂无说明）")
                                 : ref.description);
+    if (attachmentPanel_) {
+        attachmentPanel_->setFolder(folderPath_, false);
+    }
 }
 
 // ============================================================================

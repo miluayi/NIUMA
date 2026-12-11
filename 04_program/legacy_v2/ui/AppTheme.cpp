@@ -310,17 +310,37 @@ void normalizeLabel(QLabel *label)
 {
     // QTipLabel is also a QLabel. Its native tooltip background must survive
     // normal label normalization, or transparent black bubbles can result.
-    if (label && label->window()->windowType()==Qt::ToolTip) return;
+    if (label && label->window()->windowType() == Qt::ToolTip) return;
     if (!label || label->property("appUiNoLabelReset").toBool()) return;
-    static const QRegularExpression semanticText(
-        QStringLiteral("\\bcolor\\s*:\\s*#(?:FA423E|40C977|F5B400)\\b"),
-        QRegularExpression::CaseInsensitiveOption);
     const QString style = label->styleSheet();
-    if (!style.contains(QStringLiteral("/*appUiText*/"))
-        && !semanticText.match(style).hasMatch()) {
-        label->setStyleSheet(style + QStringLiteral(
-            "; color:#000000; background:transparent; border:none; padding-left:6px;"
-            " padding-right:6px; /*appUiText*/"));
+    if (style.contains(QStringLiteral("/*appUiText*/"))) {
+        label->setAutoFillBackground(false);
+        return;
+    }
+    static const QRegularExpression explicitColor(
+        QStringLiteral("(?:^|[;{\\s])color\\s*:"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression explicitBackground(
+        QStringLiteral("\\bbackground(?:-color)?\\s*:"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression explicitBorder(
+        QStringLiteral("\\bborder(?:-[a-z]+)?\\s*:"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    QString appended;
+    if (!explicitColor.match(style).hasMatch()) {
+        appended += QStringLiteral(" color:#111827;");
+    }
+    if (!explicitBackground.match(style).hasMatch()) {
+        appended += QStringLiteral(" background:transparent;");
+    }
+    if (!explicitBorder.match(style).hasMatch()) {
+        appended += QStringLiteral(" border:none;");
+    }
+    if (!appended.isEmpty()) {
+        const QString sep = style.trimmed().isEmpty() || style.trimmed().endsWith(';')
+            || style.trimmed().endsWith('}') ? QString() : QStringLiteral(";");
+        label->setStyleSheet(style + sep + appended + QStringLiteral(" /*appUiText*/"));
     }
     label->setAutoFillBackground(false);
 }

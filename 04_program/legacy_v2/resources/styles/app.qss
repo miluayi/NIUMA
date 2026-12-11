@@ -1,7 +1,7 @@
 /* NIUMA production shell: no page-specific data or layout rules. */
 QWidget {
     font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Symbol", sans-serif;
-    color: #000000;
+    color: #111827;
     background: transparent;
 }
 
@@ -15,8 +15,8 @@ QStackedWidget#appUiWorkspace { background:#FFFFFF; border-radius:16px; }
 QPushButton#shellBack, QPushButton#shellForward, QPushButton#shellRefresh { background:transparent; border:none; border-radius:7px; padding:0; font-size:22px; color:#374151; }
 QPushButton#shellBack:hover, QPushButton#shellForward:hover, QPushButton#shellRefresh:hover { background:#E7ECF5; }
 QPushButton#shellBack:disabled, QPushButton#shellForward:disabled { color:#C0C6D1; }
-QLineEdit#shellSearch { background:#FFFFFF; border:1px solid #DFE3EC; border-radius:10px; padding:0 14px; font-size:13px; color:#000000; }
-QLineEdit#shellSearch:focus { border:1px solid #81A9FF; }
+QLineEdit#shellSearch { background:#FFFFFF; border:1px solid #DFE3EC; border-radius:10px; padding:0 12px; font-size:13px; color:#111827; }
+QLineEdit#shellSearch:focus { border:1px solid #2463EB; }
 QPushButton#shellCreate { background:#E0EAFF; color:#246BFD; border:none; border-radius:10px; padding:0; font-size:14px; }
 QPushButton#shellCreate:hover { background:#CFDFFF; }
 
@@ -57,8 +57,11 @@ QCheckBox::indicator:checked {
 QTableView, QTableWidget { background:#FFFFFF; border:none; gridline-color:#DCE3EF; }
 QTableView::item, QTableWidget::item { padding:7px; border-bottom:1px solid #DCE3EF; }
 QHeaderView::section {
-    background:#F5F8FC; color:#000000; font-size:14px; font-weight:700;
+    background:#F5F8FC; color:#475569; font-size:14px; font-weight:700;
     text-align:center; padding:10px 7px; border:none; border-right:1px solid #DCE3EF;
+}
+QPushButton:disabled {
+    background:#F1F5F9; color:#94A3B8; border-color:#E2E8F0;
 }
 QDialog, QMessageBox { background:#FFFFFF; border-radius:12px; }
 QMessageBox QPushButton { border-radius:8px; padding:8px 16px; }

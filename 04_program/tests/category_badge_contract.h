@@ -36,12 +36,17 @@ inline bool verifyCategoryCentering(const QString &directory,qreal scale) {
         {QPainter painter(&image);TaskItemDelegate::paintCategoryBadge(&painter,QRect(0,0,50,40),category);}
         QRect ink;
         QRect body;
-        const QColor background=category==QStringLiteral("催") ? QColor("#C586C0")
-            : category==QStringLiteral("查") ? QColor("#DCDCAA")
-            : category==QStringLiteral("报") ? QColor("#569CD6") : QColor("#6A9955");
+        const QColor background = TaskItemDelegate::categoryBgColor(category);
+        const QColor foreground = TaskItemDelegate::categoryTextColor(category);
         for(int y=0;y<image.height();++y) for(int x=0;x<image.width();++x) {
             const QColor color=image.pixelColor(x,y);
-            if(color.red()<70 && color.green()<70 && color.blue()<70)
+            const int distToFg = qAbs(color.red() - foreground.red())
+                + qAbs(color.green() - foreground.green())
+                + qAbs(color.blue() - foreground.blue());
+            const int distToBg = qAbs(color.red() - background.red())
+                + qAbs(color.green() - background.green())
+                + qAbs(color.blue() - background.blue());
+            if(distToBg > 30 && color.rgb() != QColor(Qt::white).rgb() && distToFg < distToBg * 2)
                 ink=ink.united(QRect(x,y,1,1));
             if(color.rgb()==background.rgb()) body=body.united(QRect(x,y,1,1));
         }

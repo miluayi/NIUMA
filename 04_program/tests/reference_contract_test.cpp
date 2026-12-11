@@ -1,7 +1,9 @@
+#include <QAction>
 #include <QApplication>
 #include "text_selection_contract.h"
 #include <QAbstractButton>
 #include <QComboBox>
+#include <QPushButton>
 #include <QDialog>
 #include <QDate>
 #include <QDateEdit>
@@ -417,6 +419,30 @@ int main(int argc, char *argv[])
     if (table->model()->index(0, 0).data().toString() != later.refNo) return 29;
     view.resize(1200, 800);
     app.processEvents();
+    // V3.2.7: 验证参考资料搜索提示条与一键退出搜索
+    {
+        auto *banner = view.findChild<QWidget *>(QStringLiteral("searchStatusBanner"));
+        auto *exitBtn = view.findChild<QPushButton *>(QStringLiteral("searchBannerExitBtn"));
+        auto *clearAction = search->findChild<QAction *>(QStringLiteral("referenceSearchClearAction"));
+        if (!banner || !exitBtn || !clearAction) return 181;
+        search->setText(QStringLiteral("较新编号"));
+        QMetaObject::invokeMethod(search, "returnPressed");
+        app.processEvents();
+        if (!banner->isVisible() || !clearAction->isVisible()
+            || table->model()->rowCount() != 1) return 182;
+        exitBtn->click();
+        app.processEvents();
+        if (banner->isVisible() || !search->text().isEmpty()
+            || table->model()->rowCount() != 2) return 183;
+        search->setText(QStringLiteral("较新编号"));
+        QMetaObject::invokeMethod(search, "returnPressed");
+        app.processEvents();
+        if (!banner->isVisible() || table->model()->rowCount() != 1) return 184;
+        clearAction->trigger();
+        app.processEvents();
+        if (banner->isVisible() || !search->text().isEmpty()
+            || table->model()->rowCount() != 2) return 185;
+    }
     if (!verifyCellSelection(table, 1)) return 180;
     const int filterResult = verifyFilterContract(view, table);
     if (filterResult != 0) return filterResult;

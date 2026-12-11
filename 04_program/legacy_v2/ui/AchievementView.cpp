@@ -1,20 +1,16 @@
 /**
  * @file AchievementView.cpp
- * @brief 年度成果页面实现（T4.3）
- *
- * 实现：setupUI 搭建页面 / loadData 加载当年成果与统计 / onYearChanged 切换年份 /
- *       onExportClicked 发射 exportRequested 信号。
- * 表格使用 QStandardItemModel + 自定义委托 AchievementTagDelegate 渲染标记列。
- *
- * 依赖：ui/AchievementView.h、ui/ColorPalette.h、ui/Spacing.h、ui/Radius.h、
- *       application/achievement/AchievementUseCase、
- *       ui/widgets/PaginationWidget、utils/AmountUtil、utils/Logger
- * 文档：task.md T4.3、qt_implementation_guide.md 3.4、coding.md 第七章
+ * @brief 年度成果页面实现（年度/季度/半年度统计、筛选、表格与导出）
  */
 
 #include "AchievementView.h"
+#include "widgets/CopyableTableView.h"
+#include "widgets/ListFilterControls.h"
 #include "widgets/RoundedCardBorder.h"
+#include "widgets/SearchStatusBanner.h"
+#include "widgets/YearPicker.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
 #include <QFont>
@@ -23,9 +19,13 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QMargins>
+#include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollBar>
+#include <QShowEvent>
+#include <QSignalBlocker>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
@@ -34,8 +34,8 @@
 #include <QVBoxLayout>
 #include <QVariant>
 
-#include "ColorPalette.h"
 #include "AchievementDialog.h"
+#include "ColorPalette.h"
 #include "Radius.h"
 #include "Spacing.h"
 #include "application/achievement/AchievementUseCase.h"
@@ -47,9 +47,6 @@ namespace {
 
 constexpr int kTaskIdRole = Qt::UserRole + 1;
 
-// ============================================================================
-// 成果标记列自定义委托：渲染"重点"(橙)/"年度"(蓝)彩色标签
-// ============================================================================
 class AchievementTagDelegate : public QStyledItemDelegate {
 public:
     explicit AchievementTagDelegate(QObject *parent = nullptr)
@@ -65,18 +62,15 @@ public:
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
                const QModelIndex &index) const override
     {
-        // 先绘制默认背景（含选中态）
         QStyleOptionViewItem opt = option;
         initStyleOption(&opt, index);
-        // 不让默认委托绘制文本（只绘制背景）
         opt.text.clear();
         QStyle *style = opt.widget ? opt.widget->style() : nullptr;
         if (style) {
             style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
         }
 
-        // 从 UserRole 获取标签列表（"key" / "annual"）
-        QStringList tags = index.data(Qt::UserRole).toStringList();
+        const QStringList tags = index.data(Qt::UserRole).toStringList();
         if (tags.isEmpty()) {
             return;
         }
@@ -84,7 +78,6 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
 
-        // 标签绘制参数
         const int tagHeight = 22;
         const int borderRadius = 4;
 
@@ -102,25 +95,22 @@ public:
             QColor textColor;
 
             if (tag == QStringLiteral("key")) {
-                text = QStringLiteral("\u91CD\u70B9");  // 重点
+                text = QStringLiteral("重点");
                 bgColor = QColor(0xFF, 0xF7, 0xED);     // #FFF7ED
-                textColor = QColor(0xF9, 0x73, 0x16);   // #F97316
+                textColor = QColor(0xC2, 0x41, 0x0C);   // #C2410C
             } else if (tag == QStringLiteral("annual")) {
-                text = QStringLiteral("\u5E74\u5EA6");  // 年度
+                text = QStringLiteral("年度");
                 bgColor = QColor(0xEF, 0xF6, 0xFF);     // #EFF6FF
-                textColor = QColor(0x24, 0x63, 0xEB);   // #2463EB
+                textColor = QColor(0x1D, 0x4E, 0xD8);   // #1D4ED8
             } else {
                 continue;
             }
 
-            QRectF tagRect(x, y, tagWidth, tagHeight);
-
-            // 绘制圆角背景
+            const QRectF tagRect(x, y, tagWidth, tagHeight);
             painter->setPen(Qt::NoPen);
             painter->setBrush(bgColor);
             painter->drawRoundedRect(tagRect, borderRadius, borderRadius);
 
-            // 绘制文本
             painter->setPen(textColor);
             painter->drawText(tagRect, Qt::AlignCenter, text);
 
@@ -157,15 +147,25 @@ private:
 AchievementView::AchievementView(QWidget *parent)
     : QWidget(parent)
     , yearCombo_(nullptr)
+    , periodCombo_(nullptr)
     , exportBtn_(nullptr)
+    , searchEdit_(nullptr)
+    , keyOnlyCheck_(nullptr)
+    , searchBtn_(nullptr)
+    , resetBtn_(nullptr)
     , statTotalLabel_(nullptr)
     , statAmountLabel_(nullptr)
     , statKeyLabel_(nullptr)
     , statRateLabel_(nullptr)
+    , searchBanner_(nullptr)
     , tableView_(nullptr)
     , model_(nullptr)
+    , emptyContainer_(nullptr)
+    , emptyLabel_(nullptr)
+    , emptyClearBtn_(nullptr)
     , pagination_(nullptr)
     , currentYear_(QDate::currentDate().year())
+    , currentPeriod_(WordExport::ReportPeriod::FullYear)
     , currentPage_(1)
 {
     setupUI();
@@ -181,9 +181,10 @@ void AchievementView::setupUI()
 {
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(Spacing::XXL, Spacing::XL, Spacing::XXL, Spacing::XL);
-    mainLayout->setSpacing(Spacing::LG);
+    mainLayout->setSpacing(Spacing::MD);
 
     setupHeader(mainLayout);
+    setupFilterBar(mainLayout);
     setupStatsCard(mainLayout);
     setupTable(mainLayout);
 }
@@ -192,59 +193,62 @@ void AchievementView::setupHeader(QVBoxLayout *mainLayout)
 {
     QHBoxLayout *headerLayout = new QHBoxLayout();
     headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->setSpacing(Spacing::MD);
+    headerLayout->setSpacing(Spacing::SM);
 
     QVBoxLayout *titleLayout = new QVBoxLayout();
     titleLayout->setSpacing(Spacing::XS);
 
-    QLabel *titleLabel = new QLabel(QStringLiteral("\u5E74\u5EA6\u6210\u679C"), this);  // 年度成果
+    QLabel *titleLabel = new QLabel(QStringLiteral("年度成果"), this);
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     titleLayout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(
-        QStringLiteral("\u5DE5\u4F5C\u6210\u679C\u6301\u7EED\u6C89\u6DC0 \u00B7 "
-                       "\u5E74\u5EA6\u603B\u7ED3\u81EA\u52A8\u79EF\u7D2F"),
-        this);  // 工作成果持续沉淀 · 年度总结自动积累
+        QStringLiteral("工作成果持续沉淀 · 支持按季度 / 半年度 / 年度汇总导出"),
+        this);
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel->setFont(subtitleFont);
-    subtitleLabel->setStyleSheet("color:#0F172A;");
+    subtitleLabel->setStyleSheet("color:#475569;");
     titleLayout->addWidget(subtitleLabel);
 
     headerLayout->addLayout(titleLayout);
     headerLayout->addStretch();
 
-    // 年份选择下拉
-    yearCombo_ = new QComboBox(this);
+    // 年度网格选择器
+    yearCombo_ = new YearPicker(this);
     yearCombo_->setObjectName("achievementYearCombo");
-    yearCombo_->setStyleSheet(
+    yearCombo_->setFixedWidth(148);
+    headerLayout->addWidget(yearCombo_);
+
+    // 时段选择下拉（全年 / 季度 / 半年度）
+    periodCombo_ = new QComboBox(this);
+    periodCombo_->setObjectName("achievementPeriodCombo");
+    periodCombo_->setFixedWidth(132);
+    periodCombo_->setStyleSheet(
         "QComboBox {"
-        "  padding:6px 10px;"
-        "  border:1px solid #E2E8F0;"
+        "  padding:8px 12px;"
+        "  border:1px solid #DCE3EF;"
         "  border-radius:8px;"
         "  font-size:14px;"
         "  background:#FFFFFF;"
-        "  color:#0F172A;"
-        "  min-width:80px;"
+        "  color:#111827;"
         "}"
-        "QComboBox::drop-down {"
-        "  border:none;"
-        "  width:24px;"
-        "}"
-        "QComboBox QAbstractItemView {"
-        "  border:1px solid #E2E8F0;"
-        "  border-radius:8px;"
-        "  background:#FFFFFF;"
-        "  selection-background-color:#F5F7FA;"
-        "  selection-color:#2463EB;"
-        "  outline:none;"
-        "  padding:4px;"
-        "}");
-    headerLayout->addWidget(yearCombo_);
+        "QComboBox::drop-down { border:none; width:24px; }"
+        "QComboBox:disabled { background:#F8FAFC; color:#94A3B8; }");
+    periodCombo_->addItem(QStringLiteral("全年"), static_cast<int>(WordExport::ReportPeriod::FullYear));
+    periodCombo_->addItem(QStringLiteral("第一季度"), static_cast<int>(WordExport::ReportPeriod::Q1));
+    periodCombo_->addItem(QStringLiteral("第二季度"), static_cast<int>(WordExport::ReportPeriod::Q2));
+    periodCombo_->addItem(QStringLiteral("第三季度"), static_cast<int>(WordExport::ReportPeriod::Q3));
+    periodCombo_->addItem(QStringLiteral("第四季度"), static_cast<int>(WordExport::ReportPeriod::Q4));
+    periodCombo_->addItem(QStringLiteral("上半年"), static_cast<int>(WordExport::ReportPeriod::FirstHalf));
+    periodCombo_->addItem(QStringLiteral("下半年"), static_cast<int>(WordExport::ReportPeriod::SecondHalf));
+    connect(periodCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &AchievementView::onPeriodChanged);
+    headerLayout->addWidget(periodCombo_);
 
     // "导出总结" 按钮（primary）
-    exportBtn_ = new QPushButton(QStringLiteral("\u5BFC\u51FA\u603B\u7ED3"), this);  // 导出总结
+    exportBtn_ = new QPushButton(QStringLiteral("导出总结"), this);
     exportBtn_->setObjectName("achievementExportBtn");
     exportBtn_->setCursor(Qt::PointingHandCursor);
     exportBtn_->setStyleSheet(
@@ -255,7 +259,6 @@ void AchievementView::setupHeader(QVBoxLayout *mainLayout)
         "  border-radius:8px;"
         "  padding:9px 18px;"
         "  font-size:15px;"
-        "  font-weight:700;"
         "}"
         "QPushButton#achievementExportBtn:hover {"
         "  background:#1D4ED8;"
@@ -266,9 +269,84 @@ void AchievementView::setupHeader(QVBoxLayout *mainLayout)
     mainLayout->addLayout(headerLayout);
 }
 
+void AchievementView::setupFilterBar(QVBoxLayout *mainLayout)
+{
+    QHBoxLayout *filterRow = new QHBoxLayout();
+    filterRow->setContentsMargins(0, 0, 0, 0);
+    filterRow->setSpacing(Spacing::SM);
+
+    searchEdit_ = new QLineEdit(this);
+    searchEdit_->setObjectName("achievementSearchEdit");
+    searchEdit_->setPlaceholderText(QStringLiteral("搜索工作内容、工作对象、成果说明或编号..."));
+    searchEdit_->setMinimumWidth(220);
+    searchEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    searchEdit_->setStyleSheet(
+        "QLineEdit {"
+        "  padding:8px 12px;"
+        "  border:1px solid #E2E8F0;"
+        "  border-radius:8px;"
+        "  font-size:14px;"
+        "  background:#FFFFFF;"
+        "  color:#111827;"
+        "}"
+        "QLineEdit:focus {"
+        "  border:2px solid #2463EB;"
+        "  padding:7px 11px;"
+        "}");
+    SearchEditClearHelper::install(
+        searchEdit_,
+        QStringLiteral("achievementSearchClearAction"),
+        [this]() { onClearSearch(); },
+        [this]() { return !activeKeyword_.isEmpty(); });
+    connect(searchEdit_, &QLineEdit::returnPressed, this, &AchievementView::onSearchClicked);
+    filterRow->addWidget(searchEdit_, 1);
+
+    keyOnlyCheck_ = new QCheckBox(QStringLiteral("仅看重点成果"), this);
+    keyOnlyCheck_->setObjectName("achievementKeyOnlyCheck");
+    keyOnlyCheck_->setCursor(Qt::PointingHandCursor);
+    connect(keyOnlyCheck_, &QCheckBox::toggled, this, [this]() {
+        currentPage_ = 1;
+        applyFiltersAndDisplay();
+    });
+    filterRow->addWidget(keyOnlyCheck_);
+
+    searchBtn_ = new QPushButton(QStringLiteral("搜索"), this);
+    searchBtn_->setObjectName("achievementSearchButton");
+    searchBtn_->setCursor(Qt::PointingHandCursor);
+    searchBtn_->setStyleSheet(
+        "QPushButton {"
+        "  background:#2463EB;"
+        "  color:#FFFFFF;"
+        "  border:1px solid #2463EB;"
+        "  border-radius:8px;"
+        "  padding:8px 16px;"
+        "  font-size:14px;"
+        "}"
+        "QPushButton:hover { background:#1D4ED8; }");
+    connect(searchBtn_, &QPushButton::clicked, this, &AchievementView::onSearchClicked);
+    filterRow->addWidget(searchBtn_);
+
+    resetBtn_ = new QPushButton(QStringLiteral("重置"), this);
+    resetBtn_->setObjectName("achievementResetButton");
+    resetBtn_->setCursor(Qt::PointingHandCursor);
+    resetBtn_->setStyleSheet(
+        "QPushButton {"
+        "  background:#FFFFFF;"
+        "  color:#475569;"
+        "  border:1px solid #E2E8F0;"
+        "  border-radius:8px;"
+        "  padding:8px 16px;"
+        "  font-size:14px;"
+        "}"
+        "QPushButton:hover { background:#F5F7FA; border-color:#CBD5E1; }");
+    connect(resetBtn_, &QPushButton::clicked, this, &AchievementView::onResetClicked);
+    filterRow->addWidget(resetBtn_);
+
+    mainLayout->addLayout(filterRow);
+}
+
 void AchievementView::setupStatsCard(QVBoxLayout *mainLayout)
 {
-    // 统计卡片容器
     QFrame *statsCard = new QFrame(this);
     statsCard->setObjectName("achievementStatsCard");
     statsCard->setStyleSheet(
@@ -281,7 +359,6 @@ void AchievementView::setupStatsCard(QVBoxLayout *mainLayout)
     statsLayout->setContentsMargins(Spacing::XL, Spacing::LG, Spacing::XL, Spacing::LG);
     statsLayout->setSpacing(0);
 
-    // 统计项工厂 lambda
     auto createStatItem = [statsCard](QLabel *&valueLabel, const QString &labelText,
                                       const QString &objectName) {
         QVBoxLayout *itemLayout = new QVBoxLayout();
@@ -291,12 +368,12 @@ void AchievementView::setupStatsCard(QVBoxLayout *mainLayout)
         QLabel *valueLbl = new QLabel(QStringLiteral("0"), statsCard);
         valueLbl->setObjectName(objectName);
         valueLbl->setAlignment(Qt::AlignCenter);
-        valueLbl->setStyleSheet("color:#0F172A; font-size:28px; font-weight:700; border:none;");
+        valueLbl->setStyleSheet("color:#111827; font-size:28px; border:none;");
         valueLabel = valueLbl;
 
         QLabel *labelLbl = new QLabel(labelText, statsCard);
         labelLbl->setAlignment(Qt::AlignCenter);
-        labelLbl->setStyleSheet("color:#0F172A; font-size:13px; border:none;");
+        labelLbl->setStyleSheet("color:#475569; font-size:13px; border:none;");
 
         itemLayout->addWidget(valueLbl);
         itemLayout->addWidget(labelLbl);
@@ -304,18 +381,17 @@ void AchievementView::setupStatsCard(QVBoxLayout *mainLayout)
     };
 
     statsLayout->addLayout(createStatItem(statTotalLabel_,
-                                          QStringLiteral("\u6210\u679C\u603B\u6570"),
-                                          QStringLiteral("achievementTotalStat")));  // 成果总数
+                                          QStringLiteral("成果总数"),
+                                          QStringLiteral("achievementTotalStat")));
 
-    // 分隔线
     QFrame *sep1 = new QFrame(statsCard);
     sep1->setFrameShape(QFrame::VLine);
     sep1->setStyleSheet("color:#E2E8F0; background:#E2E8F0; max-width:1px;");
     statsLayout->addWidget(sep1);
 
     statsLayout->addLayout(createStatItem(statAmountLabel_,
-                                          QStringLiteral("\u7D2F\u8BA1\u91D1\u989D"),
-                                          QStringLiteral("achievementAmountStat")));  // 累计金额
+                                          QStringLiteral("累计金额"),
+                                          QStringLiteral("achievementAmountStat")));
 
     QFrame *sep2 = new QFrame(statsCard);
     sep2->setFrameShape(QFrame::VLine);
@@ -323,8 +399,8 @@ void AchievementView::setupStatsCard(QVBoxLayout *mainLayout)
     statsLayout->addWidget(sep2);
 
     statsLayout->addLayout(createStatItem(statKeyLabel_,
-                                          QStringLiteral("\u91CD\u70B9\u6210\u679C"),
-                                          QStringLiteral("achievementKeyStat")));  // 重点成果
+                                          QStringLiteral("重点成果"),
+                                          QStringLiteral("achievementKeyStat")));
 
     QFrame *sep3 = new QFrame(statsCard);
     sep3->setFrameShape(QFrame::VLine);
@@ -332,15 +408,14 @@ void AchievementView::setupStatsCard(QVBoxLayout *mainLayout)
     statsLayout->addWidget(sep3);
 
     statsLayout->addLayout(createStatItem(statRateLabel_,
-                                          QStringLiteral("\u6210\u679C\u7387"),
-                                          QStringLiteral("achievementRateStat")));  // 成果率
+                                          QStringLiteral("成果率"),
+                                          QStringLiteral("achievementRateStat")));
 
     mainLayout->addWidget(statsCard);
 }
 
 void AchievementView::setupTable(QVBoxLayout *mainLayout)
 {
-    // 表格卡片容器
     QFrame *cardFrame = new QFrame(this);
     cardFrame->setObjectName("achievementListCard");
     cardFrame->setStyleSheet(
@@ -351,11 +426,17 @@ void AchievementView::setupTable(QVBoxLayout *mainLayout)
         "}");
 
     QVBoxLayout *cardLayout = new QVBoxLayout(cardFrame);
-    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setContentsMargins(1, 1, 1, 1);
     cardLayout->setSpacing(0);
 
-    // QTableView
-    tableView_ = new QTableView(cardFrame);
+    // 搜索态顶部提示条
+    searchBanner_ = new SearchStatusBanner(cardFrame);
+    connect(searchBanner_->exitButton(), &QPushButton::clicked,
+            this, &AchievementView::onClearSearch);
+    cardLayout->addWidget(searchBanner_);
+
+    // CopyableTableView（支持原位蓝色拖选复制）
+    tableView_ = new CopyableTableView(cardFrame);
     tableView_->setObjectName("achievementTable");
     tableView_->setSelectionBehavior(QAbstractItemView::SelectRows);
     tableView_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -380,8 +461,7 @@ void AchievementView::setupTable(QVBoxLayout *mainLayout)
         "}"
         "QHeaderView::section {"
         "  background:#F5F8FC;"
-        "  color:#000000;"
-        "  font-weight:700;"
+        "  color:#475569;"
         "  font-size:14px;"
         "  padding:10px 7px;"
         "  border:none;"
@@ -391,17 +471,16 @@ void AchievementView::setupTable(QVBoxLayout *mainLayout)
         "  background:#F5F8FC;"
         "}");
 
-    // 数据模型
     model_ = new QStandardItemModel(this);
     model_->setColumnCount(ColumnCount);
     model_->setHorizontalHeaderLabels(QStringList()
-                                      << QStringLiteral("\u7F16\u53F7")          // 编号
-                                      << QStringLiteral("\u5DE5\u4F5C\u5185\u5BB9")  // 工作内容
-                                      << QStringLiteral("\u5DE5\u4F5C\u5BF9\u8C61")  // 工作对象
-                                      << QStringLiteral("\u6210\u679C\u6570\u91CF")  // 成果数量
-                                      << QStringLiteral("\u6210\u679C\u91D1\u989D")  // 成果金额
-                                      << QStringLiteral("\u5B8C\u6210\u65F6\u95F4")  // 完成时间
-                                      << QStringLiteral("\u6807\u8BB0")            // 标记
+                                      << QStringLiteral("编号")
+                                      << QStringLiteral("工作内容")
+                                      << QStringLiteral("工作对象")
+                                      << QStringLiteral("成果数量")
+                                      << QStringLiteral("成果金额")
+                                      << QStringLiteral("完成时间")
+                                      << QStringLiteral("标记")
                                       << QStringLiteral("操作"));
     tableView_->setModel(model_);
     connect(tableView_, &QTableView::clicked, this, [this](const QModelIndex &index) {
@@ -410,10 +489,8 @@ void AchievementView::setupTable(QVBoxLayout *mainLayout)
         if (taskId > 0) emit taskClicked(taskId);
     });
 
-    // 标记列使用自定义委托
     tableView_->setItemDelegateForColumn(ColTag, new AchievementTagDelegate(this));
 
-    // 表头设置
     QHeaderView *header = tableView_->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setSectionResizeMode(ColTag, QHeaderView::Fixed);
@@ -422,13 +499,50 @@ void AchievementView::setupTable(QVBoxLayout *mainLayout)
     header->setMinimumSectionSize(60);
     header->setHighlightSections(false);
     header->setDefaultAlignment(Qt::AlignCenter);
+    connect(header, &QHeaderView::sectionResized, this, [this](int logicalIndex, int, int) {
+        if (!adjustingColumns_ && logicalIndex == ColWorkContent) {
+            userResizedContent_ = true;
+        }
+    });
 
     tableView_->verticalHeader()->setVisible(false);
     tableView_->verticalHeader()->setDefaultSectionSize(48);
 
     setColumnWidths();
+    cardLayout->addWidget(tableView_, 1);
 
-    cardLayout->addWidget(tableView_);
+    // 空状态容器
+    emptyContainer_ = new QWidget(cardFrame);
+    emptyContainer_->setObjectName("achievementEmptyContainer");
+    auto *emptyLayout = new QVBoxLayout(emptyContainer_);
+    emptyLayout->setContentsMargins(24, 48, 24, 48);
+    emptyLayout->setSpacing(12);
+    emptyLayout->setAlignment(Qt::AlignCenter);
+
+    emptyLabel_ = new QLabel(QStringLiteral("暂无工作成果记录，完成任务时登记的成果会自动汇总到这里"), emptyContainer_);
+    emptyLabel_->setObjectName("achievementEmptyState");
+    emptyLabel_->setAlignment(Qt::AlignCenter);
+    emptyLabel_->setStyleSheet("color:#64748B; font-size:14px; border:none;");
+    emptyLayout->addWidget(emptyLabel_);
+
+    emptyClearBtn_ = new QPushButton(QStringLiteral("清除搜索词，返回全部结果"), emptyContainer_);
+    emptyClearBtn_->setObjectName("achievementEmptyClearBtn");
+    emptyClearBtn_->setCursor(Qt::PointingHandCursor);
+    emptyClearBtn_->setStyleSheet(
+        "QPushButton {"
+        "  background:#EFF6FF;"
+        "  color:#2463EB;"
+        "  border:1px solid #BFDBFE;"
+        "  border-radius:8px;"
+        "  padding:6px 14px;"
+        "  font-size:13px;"
+        "}"
+        "QPushButton:hover { background:#DBEAFE; }");
+    connect(emptyClearBtn_, &QPushButton::clicked, this, &AchievementView::onClearSearch);
+    emptyLayout->addWidget(emptyClearBtn_, 0, Qt::AlignCenter);
+    emptyClearBtn_->hide();
+    emptyContainer_->hide();
+    cardLayout->addWidget(emptyContainer_);
 
     // 分页控件
     pagination_ = new PaginationWidget(cardFrame);
@@ -445,14 +559,46 @@ void AchievementView::setColumnWidths()
     if (!tableView_) {
         return;
     }
-    tableView_->setColumnWidth(ColTaskNo, 130);       // 编号
-    tableView_->setColumnWidth(ColWorkContent, 280);   // 工作内容
-    tableView_->setColumnWidth(ColWorkObject, 160);    // 工作对象
-    tableView_->setColumnWidth(ColResultCount, 90);    // 成果数量
-    tableView_->setColumnWidth(ColResultAmount, 110);  // 成果金额
-    tableView_->setColumnWidth(ColCreateTime, 110);    // 完成时间
+    adjustingColumns_ = true;
+    tableView_->setColumnWidth(ColTaskNo, 130);
+    tableView_->setColumnWidth(ColWorkContent, 280);
+    tableView_->setColumnWidth(ColWorkObject, 170);
+    tableView_->setColumnWidth(ColResultCount, 90);
+    tableView_->setColumnWidth(ColResultAmount, 110);
+    tableView_->setColumnWidth(ColCreateTime, 110);
     tableView_->setColumnWidth(ColTag, AchievementTagDelegate::columnWidth());
-    tableView_->setColumnWidth(ColActions, 128);     // 操作
+    tableView_->setColumnWidth(ColActions, 128);
+    adjustingColumns_ = false;
+    stretchContentColumn();
+}
+
+void AchievementView::stretchContentColumn()
+{
+    if (!tableView_ || userResizedContent_) return;
+    const int viewportWidth = tableView_->viewport()->width();
+    if (viewportWidth <= 0) return;
+    int otherWidth = 0;
+    for (int col = 0; col < ColumnCount; ++col) {
+        if (col != ColWorkContent) otherWidth += tableView_->columnWidth(col);
+    }
+    const int targetWidth = qMax(260, viewportWidth - otherWidth);
+    if (tableView_->columnWidth(ColWorkContent) != targetWidth) {
+        adjustingColumns_ = true;
+        tableView_->setColumnWidth(ColWorkContent, targetWidth);
+        adjustingColumns_ = false;
+    }
+}
+
+void AchievementView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    stretchContentColumn();
+}
+
+void AchievementView::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    stretchContentColumn();
 }
 
 // ============================================================================
@@ -461,63 +607,125 @@ void AchievementView::setColumnWidths()
 
 void AchievementView::loadYearOptions()
 {
-    yearCombo_->blockSignals(true);
-    yearCombo_->clear();
-
-    int currentYear = QDate::currentDate().year();
-    // 从当前年份往前推 6 年
-    for (int year = currentYear; year >= currentYear - 5; --year) {
-        yearCombo_->addItem(QStringLiteral("%1\u5E74").arg(year), year);  // 2026年
-    }
-
-    // 选中当前年份
-    int idx = yearCombo_->findData(currentYear_);
+    ListFilterControls::reloadYears(yearCombo_, AchievementUseCase().distinctYears());
+    const int idx = yearCombo_->findData(currentYear_);
     if (idx >= 0) {
+        const QSignalBlocker blocker(yearCombo_);
         yearCombo_->setCurrentIndex(idx);
     }
-
-    yearCombo_->blockSignals(false);
-
     connect(yearCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &AchievementView::onYearChanged);
 }
 
 // ============================================================================
-// 数据加载
+// 数据加载与筛选
 // ============================================================================
 
 void AchievementView::loadData()
 {
-    // 查询当年全部成果（按 create_time 倒序）
     const AchievementUseCase useCase;
-    allAchievements_ = useCase.listByYear(currentYear_);
-    const AchievementYearStats stats = useCase.stats(currentYear_);
+    ListFilterControls::reloadYears(yearCombo_, useCase.distinctYears());
+    const int yearIdx = yearCombo_->findData(currentYear_);
+    if (yearIdx >= 0) {
+        const QSignalBlocker blocker(yearCombo_);
+        yearCombo_->setCurrentIndex(yearIdx);
+    }
 
-    updateStats(stats.total, stats.amount, stats.keyCount, stats.completedTasks);
+    const WordExport::ReportPeriod effectivePeriod =
+        currentYear_ > 0 ? currentPeriod_ : WordExport::ReportPeriod::FullYear;
+    if (periodCombo_) {
+        periodCombo_->setEnabled(currentYear_ > 0);
+        if (currentYear_ <= 0) {
+            const QSignalBlocker blocker(periodCombo_);
+            periodCombo_->setCurrentIndex(0);
+        }
+    }
 
-    // 更新分页
-    pagination_->setTotal(stats.total);
+    periodAchievements_ = useCase.listByPeriod(currentYear_, effectivePeriod);
+    const AchievementYearStats stats = useCase.statsForPeriod(currentYear_, effectivePeriod);
+    periodCompletedTasks_ = stats.completedTasks;
+
+    applyFiltersAndDisplay();
+}
+
+void AchievementView::applyFiltersAndDisplay()
+{
+    const QString keyword = activeKeyword_.trimmed();
+    const bool keyOnly = keyOnlyCheck_ && keyOnlyCheck_->isChecked();
+
+    filteredAchievements_.clear();
+    qint64 sumAmount = 0;
+    int keyCount = 0;
+
+    for (const AchievementListItem &item : periodAchievements_) {
+        const Achievement &ach = item.achievement;
+        if (keyOnly && !ach.isKeyAchievement) {
+            continue;
+        }
+        if (!keyword.isEmpty()) {
+            const bool matched = ach.workContent.contains(keyword, Qt::CaseInsensitive)
+                || ach.workObject.contains(keyword, Qt::CaseInsensitive)
+                || ach.description.contains(keyword, Qt::CaseInsensitive)
+                || item.taskNo.contains(keyword, Qt::CaseInsensitive);
+            if (!matched) continue;
+        }
+        filteredAchievements_.append(item);
+        sumAmount += ach.resultAmount;
+        if (ach.isKeyAchievement) ++keyCount;
+    }
+
+    updateStats(filteredAchievements_.size(), sumAmount, keyCount, periodCompletedTasks_);
+
+    if (searchBanner_) {
+        searchBanner_->updateState(activeKeyword_, filteredAchievements_.size());
+    }
+    SearchEditClearHelper::refreshVisibility(searchEdit_);
+
+    pagination_->setTotal(filteredAchievements_.size());
     pagination_->setPage(currentPage_);
     currentPage_ = pagination_->currentPage();
     pagination_->updateDisplay();
 
-    // 填充表格（当前页）
     fillTablePage();
+    updateEmptyState(filteredAchievements_.size());
+}
+
+void AchievementView::updateEmptyState(int total)
+{
+    if (!emptyContainer_ || !emptyLabel_) return;
+    if (total == 0) {
+        const bool hasFilter = !activeKeyword_.isEmpty()
+            || (keyOnlyCheck_ && keyOnlyCheck_->isChecked());
+        emptyLabel_->setText(hasFilter
+            ? QStringLiteral("没有符合当前筛选条件的成果")
+            : QStringLiteral("暂无工作成果记录，完成任务时登记的成果会自动汇总到这里"));
+        if (emptyClearBtn_) {
+            emptyClearBtn_->setVisible(!activeKeyword_.isEmpty());
+        }
+        tableView_->hide();
+        pagination_->hide();
+        emptyContainer_->show();
+    } else {
+        emptyContainer_->hide();
+        tableView_->show();
+        pagination_->show();
+        stretchContentColumn();
+    }
 }
 
 void AchievementView::fillTablePage()
 {
     model_->removeRows(0, model_->rowCount());
 
-    int pageSize = 50;
-    int from = (currentPage_ - 1) * pageSize;
+    const int pageSize = 50;
+    const int from = (currentPage_ - 1) * pageSize;
     int to = from + pageSize;
-    if (to > allAchievements_.size()) {
-        to = allAchievements_.size();
+    if (to > filteredAchievements_.size()) {
+        to = filteredAchievements_.size();
     }
 
     for (int i = from; i < to; ++i) {
-        const AchievementListItem &item = allAchievements_.at(i);
+        const AchievementListItem &item = filteredAchievements_.at(i);
         const Achievement &ach = item.achievement;
 
         QList<QStandardItem*> row;
@@ -528,47 +736,47 @@ void AchievementView::fillTablePage()
         noItem->setData(ach.taskId, kTaskIdRole);
         noItem->setEditable(false);
         noItem->setTextAlignment(Qt::AlignCenter);
-        noItem->setData(QColor(0x94, 0xA3, 0xB8), Qt::ForegroundRole);  // #94A3B8
+        noItem->setData(QColor(0x47, 0x55, 0x69), Qt::ForegroundRole);  // #475569
         QFont monoFont(QStringLiteral("Segoe UI"));
         monoFont.setPixelSize(14);
         monoFont.setStyleHint(QFont::Monospace);
         noItem->setFont(monoFont);
         row.append(noItem);
 
-        // 工作内容
+        // 工作内容（左对齐更利于长句阅读）
         auto *contentItem = new QStandardItem(ach.workContent);
         contentItem->setEditable(false);
-        contentItem->setTextAlignment(Qt::AlignCenter);
+        contentItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         row.append(contentItem);
 
-        // 工作对象
+        // 工作对象（左对齐）
         auto *objectItem = new QStandardItem(ach.workObject);
         objectItem->setEditable(false);
-        objectItem->setTextAlignment(Qt::AlignCenter);
+        objectItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         row.append(objectItem);
 
-        // 成果数量（+ 份 单位）
+        // 成果数量
         auto *countItem = new QStandardItem(
             ach.resultCount > 0
-                ? QStringLiteral("%1 \u4EFD").arg(ach.resultCount)  // N 份
-                : QStringLiteral("0 \u4EFD"));
+                ? QStringLiteral("%1 份").arg(ach.resultCount)
+                : QStringLiteral("0 份"));
         countItem->setEditable(false);
         countItem->setTextAlignment(Qt::AlignCenter);
         row.append(countItem);
 
-        // 成果金额（元，0 显示 "—"）
+        // 成果金额
         QString amountText;
         if (ach.resultAmount > 0) {
-            amountText = QStringLiteral("\u00A5") + AmountUtil::centsToYuan(ach.resultAmount);  // ¥xxx.xx
+            amountText = QStringLiteral("¥") + AmountUtil::centsToYuan(ach.resultAmount);
         } else {
-            amountText = QStringLiteral("\u2014");  // —
+            amountText = QStringLiteral("—");
         }
         auto *amountItem = new QStandardItem(amountText);
         amountItem->setEditable(false);
         amountItem->setTextAlignment(Qt::AlignCenter);
         row.append(amountItem);
 
-        // 完成时间（yyyy-MM-dd）
+        // 完成时间
         QString dateText;
         if (ach.createTime.isValid()) {
             dateText = ach.createTime.toString("yyyy-MM-dd");
@@ -578,7 +786,7 @@ void AchievementView::fillTablePage()
         dateItem->setTextAlignment(Qt::AlignCenter);
         row.append(dateItem);
 
-        // 标记（UserRole 存标签列表，委托渲染）
+        // 标记
         auto *tagItem = new QStandardItem();
         tagItem->setEditable(false);
         QStringList tags;
@@ -636,19 +844,13 @@ void AchievementView::setRowActions(int row, const AchievementListItem &item)
 
 void AchievementView::updateStats(int totalCount, qint64 totalAmount, int keyCount, int completedCount)
 {
-    // 成果总数
     statTotalLabel_->setText(QString::number(totalCount));
-
-    // 累计金额（元）
-    statAmountLabel_->setText(QStringLiteral("\u00A5") + AmountUtil::centsToYuan(totalAmount));  // ¥xxx.xx
-
-    // 重点成果
+    statAmountLabel_->setText(QStringLiteral("¥") + AmountUtil::centsToYuan(totalAmount));
     statKeyLabel_->setText(QString::number(keyCount));
 
-    // 成果率 = 成果数 / 已完成任务数 * 100%
     QString rateText;
     if (completedCount > 0) {
-        double rate = static_cast<double>(totalCount) / completedCount * 100.0;
+        const double rate = qMin(100.0, static_cast<double>(totalCount) / completedCount * 100.0);
         rateText = QStringLiteral("%1%").arg(QString::number(rate, 'f', 0));
     } else {
         rateText = QStringLiteral("0%");
@@ -657,7 +859,7 @@ void AchievementView::updateStats(int totalCount, qint64 totalAmount, int keyCou
 }
 
 // ============================================================================
-// 刷新
+// 刷新与槽函数
 // ============================================================================
 
 void AchievementView::refresh()
@@ -665,29 +867,76 @@ void AchievementView::refresh()
     loadData();
 }
 
-// ============================================================================
-// 槽
-// ============================================================================
-
 void AchievementView::onYearChanged(int index)
 {
-    if (index < 0) {
-        return;
-    }
-    QVariant data = yearCombo_->itemData(index);
+    if (index < 0) return;
+    const QVariant data = yearCombo_->itemData(index);
     bool ok = false;
-    int year = data.toInt(&ok);
-    if (!ok || year == currentYear_) {
-        return;
-    }
+    const int year = data.toInt(&ok);
+    if (!ok) return;
     currentYear_ = year;
+    if (currentYear_ <= 0) {
+        currentPeriod_ = WordExport::ReportPeriod::FullYear;
+    }
+    currentPage_ = 1;
+    loadData();
+}
+
+void AchievementView::onPeriodChanged(int index)
+{
+    if (index < 0 || !periodCombo_) return;
+    const auto period = static_cast<WordExport::ReportPeriod>(periodCombo_->itemData(index).toInt());
+    if (period == currentPeriod_) return;
+    currentPeriod_ = period;
+    currentPage_ = 1;
+    loadData();
+}
+
+void AchievementView::onSearchClicked()
+{
+    activeKeyword_ = searchEdit_ ? searchEdit_->text().trimmed() : QString();
+    currentPage_ = 1;
+    applyFiltersAndDisplay();
+}
+
+void AchievementView::onClearSearch()
+{
+    if (searchEdit_ && !searchEdit_->text().isEmpty()) {
+        searchEdit_->clear();
+    }
+    if (!activeKeyword_.isEmpty()) {
+        activeKeyword_.clear();
+        currentPage_ = 1;
+        applyFiltersAndDisplay();
+    } else {
+        SearchEditClearHelper::refreshVisibility(searchEdit_);
+    }
+}
+
+void AchievementView::onResetClicked()
+{
+    if (searchEdit_) searchEdit_->clear();
+    activeKeyword_.clear();
+    if (keyOnlyCheck_) {
+        const QSignalBlocker blocker(keyOnlyCheck_);
+        keyOnlyCheck_->setChecked(false);
+    }
+    currentYear_ = QDate::currentDate().year();
+    currentPeriod_ = WordExport::ReportPeriod::FullYear;
+    if (periodCombo_) {
+        const QSignalBlocker blocker(periodCombo_);
+        periodCombo_->setCurrentIndex(0);
+    }
     currentPage_ = 1;
     loadData();
 }
 
 void AchievementView::onExportClicked()
 {
-    emit exportRequested(currentYear_);
+    const auto effectivePeriod = currentYear_ > 0
+        ? currentPeriod_
+        : WordExport::ReportPeriod::FullYear;
+    emit exportRequested(currentYear_, static_cast<int>(effectivePeriod));
 }
 
 void AchievementView::onPageChanged(int page)

@@ -69,14 +69,14 @@ void PeriodicTaskView::setupUI()
     QLabel *titleLabel = new QLabel(QStringLiteral("周期任务"), this);
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     titleLayout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(
         QStringLiteral("管理周期性任务模板，自动提醒创建"), this);
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel->setFont(subtitleFont);
-    subtitleLabel->setStyleSheet("color:#0F172A;");
+    subtitleLabel->setStyleSheet("color:#475569;");
     titleLayout->addWidget(subtitleLabel);
 
     headerLayout->addLayout(titleLayout);
@@ -322,11 +322,29 @@ void PeriodicTaskView::fillTable()
         table_->setCellWidget(i, ColEnabled, checkContainer);
         connect(enabledCheck, &QCheckBox::toggled, this, &PeriodicTaskView::onEnabledToggled);
 
-        // 操作列：编辑 + 删除按钮
+        // 操作列：生成 + 编辑 + 删除按钮
         QWidget *actionsWidget = new QWidget();
         QHBoxLayout *actionsLayout = new QHBoxLayout(actionsWidget);
         actionsLayout->setContentsMargins(7, 0, 21, 0);
         actionsLayout->setSpacing(Spacing::SM);
+
+        QPushButton *generateBtn = new QPushButton(QStringLiteral("生成"));
+        generateBtn->setObjectName(QStringLiteral("periodicRowGenerate"));
+        generateBtn->setProperty("templateId", t.id);
+        generateBtn->setToolTip(QStringLiteral("立即按此模板创建一条任务"));
+        generateBtn->setCursor(Qt::PointingHandCursor);
+        generateBtn->setStyleSheet(
+            "QPushButton {"
+            "  background:#ECFDF5;"
+            "  color:#047857;"
+            "  border:1px solid #A7F3D0;"
+            "  border-radius:4px;"
+            "  padding:4px 10px;"
+            "  font-size:12px;"
+            "}"
+            "QPushButton:hover {"
+            "  background:#D1FAE5;"
+            "}");
 
         QPushButton *editBtn = new QPushButton(QStringLiteral("编辑"));
         editBtn->setProperty("templateId", t.id);
@@ -361,15 +379,18 @@ void PeriodicTaskView::fillTable()
             "}");
 
         actionsLayout->addStretch();
+        actionsLayout->addWidget(generateBtn);
         actionsLayout->addWidget(editBtn);
         actionsLayout->addWidget(deleteBtn);
         actionsLayout->addStretch();
-        actionsWidget->setMinimumWidth(editBtn->sizeHint().width()
+        actionsWidget->setMinimumWidth(generateBtn->sizeHint().width()
+                                       + editBtn->sizeHint().width()
                                        + deleteBtn->sizeHint().width()
-                                       + actionsLayout->spacing() + 28);
+                                       + actionsLayout->spacing() * 2 + 28);
 
         table_->setCellWidget(i, ColActions, actionsWidget);
 
+        connect(generateBtn, &QPushButton::clicked, this, &PeriodicTaskView::onGenerateClicked);
         connect(editBtn, &QPushButton::clicked, this, &PeriodicTaskView::onEditClicked);
         connect(deleteBtn, &QPushButton::clicked, this, &PeriodicTaskView::onDeleteClicked);
     }
@@ -392,6 +413,18 @@ void PeriodicTaskView::updateEmptyState()
 void PeriodicTaskView::onCreateClicked()
 {
     emit createPeriodicTaskClicked();
+}
+
+void PeriodicTaskView::onGenerateClicked()
+{
+    QPushButton *btn = qobject_cast<QPushButton*>(sender());
+    if (!btn) {
+        return;
+    }
+    const int id = btn->property("templateId").toInt();
+    if (id > 0) {
+        emit generateTaskRequested(id);
+    }
 }
 
 void PeriodicTaskView::onEditClicked()

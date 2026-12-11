@@ -1,16 +1,11 @@
 /**
  * @file WordExport.cpp
- * @brief 年度工作总结 Word 导出实现（HTML 格式 .doc）
+ * @brief 年度 / 季度 / 半年度工作总结 Word 导出实现（HTML 格式 .doc）
  *
- * 依赖：utils/WordExport.h、database/TaskDao、database/DatabaseManager、
- *       models/Achievement、models/Task、models/ExportConfig、utils/Logger
+ * 依赖：utils/WordExport.h、database/AchievementDao、database/TaskDao、
+ *       database/DatabaseManager、models/Achievement、models/Task、
+ *       models/ExportConfig、utils/Logger
  * 文档：task.md（年度导出）、PRD 13.2
- *
- * 关键约束：
- *  - AchievementDao 尚未实现，直接通过 QSqlQuery 查询 achievement 表
- *  - AmountUtil 尚未实现，金额转换在 formatAmount 内联实现
- *  - 数据仅查询一次，各章节复用同一份数据，避免不一致
- *  - 全部文本经 escapeHtml 转义，防止 HTML 注入与渲染错误
  */
 
 #include "WordExport.h"
@@ -19,22 +14,18 @@
 #include <QFile>
 #include <QMap>
 #include <QSqlDatabase>
-#include <QSqlError>
-#include <QSqlQuery>
-#include <QVariant>
+#include <QVector>
 #include <algorithm>
 
+#include "database/AchievementDao.h"
 #include "database/DatabaseManager.h"
 #include "database/TaskDao.h"
 #include "models/Achievement.h"
+#include "models/TaskFilter.h"
 #include "utils/Logger.h"
 
-// ============================================================================
-// 文件局部辅助函数（匿名命名空间，仅本文件可见）
-// ============================================================================
 namespace {
 
-// HTML 转义实际实现（WordExport::escapeHtml 委托至此）
 QString escapeHtmlStr(const QString &text)
 {
     QString s = text;
@@ -46,7 +37,28 @@ QString escapeHtmlStr(const QString &text)
     return s;
 }
 
-// 按 config.sortBy 排序任务（create_time / category / source，默认 create_time）
+QString escapeMultilineHtml(const QString &text)
+{
+    QString escaped = escapeHtmlStr(text.trimmed());
+    escaped.replace(QStringLiteral("\r\n"), QStringLiteral("<br/>"));
+    escaped.replace('\n', QStringLiteral("<br/>"));
+    return escaped;
+}
+
+QString chineseNumber(int index)
+{
+    static const QStringList kNums = {
+        QStringLiteral("一"), QStringLiteral("二"), QStringLiteral("三"),
+        QStringLiteral("四"), QStringLiteral("五"), QStringLiteral("六"),
+        QStringLiteral("七"), QStringLiteral("八"), QStringLiteral("九"),
+        QStringLiteral("十")
+    };
+    if (index >= 1 && index <= kNums.size()) {
+        return kNums.at(index - 1);
+    }
+    return QString::number(index);
+}
+
 void sortTasksBy(QList<Task> &tasks, const QString &sortBy)
 {
     if (sortBy == QStringLiteral("category")) {
@@ -64,14 +76,12 @@ void sortTasksBy(QList<Task> &tasks, const QString &sortBy)
             return a.createTime < b.createTime;
         });
     } else {
-        // create_time（默认）
         std::sort(tasks.begin(), tasks.end(), [](const Task &a, const Task &b) {
             return a.createTime < b.createTime;
         });
     }
 }
 
-// 构造任务表格（编号/任务名称/分类/来源/创建时间），重点工作与专项工作复用
 QString buildTaskTableHtml(const QList<Task> &tasks, const ExportConfig &config)
 {
     QString html;
@@ -81,15 +91,17 @@ QString buildTaskTableHtml(const QList<Task> &tasks, const ExportConfig &config)
     html += QStringLiteral("<th>任务名称</th>");
     html += QStringLiteral("<th>分类</th>");
     html += QStringLiteral("<th>来源</th>");
+    html += QStringLiteral("<th>状态</th>");
     html += QStringLiteral("<th>创建时间</th>");
     html += QStringLiteral("</tr></thead><tbody>");
     for (const Task &t : tasks) {
-        QString createTime = t.createTime.toString(config.dateFormat);
+        const QString createTime = t.createTime.toString(config.dateFormat);
         html += QStringLiteral("<tr>");
         html += QStringLiteral("<td>") + escapeHtmlStr(t.taskNo) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + escapeHtmlStr(t.title) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + escapeHtmlStr(t.category) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + escapeHtmlStr(t.source) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + escapeHtmlStr(t.status) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + escapeHtmlStr(createTime) + QStringLiteral("</td>");
         html += QStringLiteral("</tr>");
     }
@@ -97,44 +109,119 @@ QString buildTaskTableHtml(const QList<Task> &tasks, const ExportConfig &config)
     return html;
 }
 
-// 直接查询指定年度的成果（AchievementDao 尚未实现）
-QList<Achievement> loadAchievementsForYear(const QSqlDatabase &db, int year)
+QList<Task> loadActiveTasksForRange(TaskDao &taskDao, const QDate &start, const QDate &end)
 {
-    QList<Achievement> result;
-    QSqlQuery query(db);
-    query.prepare(QStringLiteral(
-        "SELECT id, task_id, work_content, work_object, result_count, "
-        "result_amount, description, is_annual, is_key_achievement, create_time "
-        "FROM achievement WHERE create_time >= ? AND create_time <= ? "
-        "ORDER BY create_time ASC"));
-    query.addBindValue(QStringLiteral("%1-01-01 00:00:00").arg(year));
-    query.addBindValue(QStringLiteral("%1-12-31 23:59:59").arg(year));
-    if (!query.exec()) {
-        Logger::instance().error(QStringLiteral(
-            "WordExport: 查询 achievement 失败: %1").arg(query.lastError().text()));
-        return result;
+    QList<Task> rawTasks;
+    if (start.isValid() && end.isValid()) {
+        rawTasks = taskDao.findByDateRange(start, end);
+    } else {
+        TaskFilter allFilter;
+        allFilter.pageSize = 0;
+        rawTasks = taskDao.findByFilter(allFilter);
     }
-    while (query.next()) {
-        Achievement a;
-        a.id = query.value(0).toInt();
-        a.taskId = query.value(1).toInt();
-        a.workContent = query.value(2).toString();
-        a.workObject = query.value(3).toString();
-        a.resultCount = query.value(4).toInt();
-        a.resultAmount = query.value(5).toLongLong();
-        a.description = query.value(6).toString();
-        a.isAnnual = query.value(7).toInt() != 0;
-        a.isKeyAchievement = query.value(8).toInt() != 0;
-        QString createTimeStr = query.value(9).toString();
-        if (!createTimeStr.isEmpty()) {
-            a.createTime = QDateTime::fromString(createTimeStr, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    QList<Task> active;
+    active.reserve(rawTasks.size());
+    for (const Task &t : rawTasks) {
+        if (!t.isDeleted()) {
+            active.append(t);
         }
-        result.append(a);
     }
-    return result;
+    return active;
+}
+
+QList<Achievement> loadAchievementsForRange(AchievementDao &dao, const QDate &start, const QDate &end)
+{
+    QList<Achievement> list = dao.findByDateRange(start, end);
+    // 导出报告按时间正序排列，更适合工作总结阅读
+    std::sort(list.begin(), list.end(), [](const Achievement &a, const Achievement &b) {
+        return a.createTime < b.createTime;
+    });
+    return list;
+}
+
+QString formatPercent(int part, int whole)
+{
+    if (whole <= 0) return QStringLiteral("0.0%");
+    return QStringLiteral("%1%").arg(QString::number(part * 100.0 / whole, 'f', 1));
 }
 
 } // namespace
+
+// ============================================================================
+// 周期辅助接口
+// ============================================================================
+
+QPair<QDate, QDate> WordExport::periodDateRange(int year, ReportPeriod period)
+{
+    if (year <= 0) {
+        return qMakePair(QDate(), QDate());
+    }
+    switch (period) {
+    case ReportPeriod::Q1:
+        return qMakePair(QDate(year, 1, 1), QDate(year, 3, 31));
+    case ReportPeriod::Q2:
+        return qMakePair(QDate(year, 4, 1), QDate(year, 6, 30));
+    case ReportPeriod::Q3:
+        return qMakePair(QDate(year, 7, 1), QDate(year, 9, 30));
+    case ReportPeriod::Q4:
+        return qMakePair(QDate(year, 10, 1), QDate(year, 12, 31));
+    case ReportPeriod::FirstHalf:
+        return qMakePair(QDate(year, 1, 1), QDate(year, 6, 30));
+    case ReportPeriod::SecondHalf:
+        return qMakePair(QDate(year, 7, 1), QDate(year, 12, 31));
+    case ReportPeriod::FullYear:
+    default:
+        return qMakePair(QDate(year, 1, 1), QDate(year, 12, 31));
+    }
+}
+
+QString WordExport::periodDisplayName(int year, ReportPeriod period)
+{
+    if (year <= 0) {
+        return QStringLiteral("全部年度");
+    }
+    switch (period) {
+    case ReportPeriod::Q1:
+        return QStringLiteral("%1 年第一季度").arg(year);
+    case ReportPeriod::Q2:
+        return QStringLiteral("%1 年第二季度").arg(year);
+    case ReportPeriod::Q3:
+        return QStringLiteral("%1 年第三季度").arg(year);
+    case ReportPeriod::Q4:
+        return QStringLiteral("%1 年第四季度").arg(year);
+    case ReportPeriod::FirstHalf:
+        return QStringLiteral("%1 年上半年").arg(year);
+    case ReportPeriod::SecondHalf:
+        return QStringLiteral("%1 年下半年").arg(year);
+    case ReportPeriod::FullYear:
+    default:
+        return QStringLiteral("%1 年度").arg(year);
+    }
+}
+
+QString WordExport::periodFileTag(int year, ReportPeriod period)
+{
+    if (year <= 0) {
+        return QStringLiteral("全部年度");
+    }
+    switch (period) {
+    case ReportPeriod::Q1:
+        return QStringLiteral("%1_Q1").arg(year);
+    case ReportPeriod::Q2:
+        return QStringLiteral("%1_Q2").arg(year);
+    case ReportPeriod::Q3:
+        return QStringLiteral("%1_Q3").arg(year);
+    case ReportPeriod::Q4:
+        return QStringLiteral("%1_Q4").arg(year);
+    case ReportPeriod::FirstHalf:
+        return QStringLiteral("%1_上半年").arg(year);
+    case ReportPeriod::SecondHalf:
+        return QStringLiteral("%1_下半年").arg(year);
+    case ReportPeriod::FullYear:
+    default:
+        return QString::number(year);
+    }
+}
 
 // ============================================================================
 // 公开接口
@@ -144,25 +231,49 @@ WordExport::ExportResult WordExport::exportAnnualReport(const ExportConfig &conf
                                                         const QString &outputPath,
                                                         int year)
 {
+    return exportReport(config, outputPath, year, ReportPeriod::FullYear);
+}
+
+WordExport::ExportResult WordExport::exportReport(const ExportConfig &config,
+                                                  const QString &outputPath,
+                                                  int year,
+                                                  ReportPeriod period)
+{
     ExportResult result;
 
-    // 数据仅查询一次，各章节复用
     QSqlDatabase db = DatabaseManager::instance().database();
     TaskDao taskDao(db);
-    QList<Task> tasks = taskDao.findByDateRange(QDate(year, 1, 1), QDate(year, 12, 31));
-    QList<Achievement> achievements = loadAchievementsForYear(db, year);
+    AchievementDao achievementDao(db);
+    const auto range = periodDateRange(year, period);
 
-    // 构造 HTML 正文
-    QString body;
-    body += buildTitlePage(config, year);
-    body += buildKeyWorkSection(tasks, config);
-    body += buildSpecialWorkSection(tasks, config);
-    if (config.includeAchievements) {
-        body += buildAchievementSection(achievements, tasks, config);
+    const QList<Task> tasks = loadActiveTasksForRange(taskDao, range.first, range.second);
+    const QList<Achievement> achievements = loadAchievementsForRange(achievementDao, range.first, range.second);
+
+    // 统计实际导出的成果条数
+    int exportedAchievements = 0;
+    for (const Achievement &a : achievements) {
+        if (!a.isAnnual) continue;
+        if (config.includeAchievements || (config.includeKeyAchievements && a.isKeyAchievement)) {
+            ++exportedAchievements;
+        }
     }
-    QString html = wrapHtmlBody(body);
 
-    // 写入文件（UTF-8 with BOM，确保 Word 正确识别中文编码）
+    QString body;
+    int sectionNo = 1;
+    body += buildTitlePage(config, year, period);
+    body += buildKeyWorkSection(tasks, config, sectionNo++);
+    body += buildSpecialWorkSection(tasks, config, sectionNo++);
+    if (config.includeAchievements || config.includeKeyAchievements) {
+        body += buildAchievementSection(achievements, tasks, config, sectionNo++);
+    }
+    if (config.includeCategoryStats) {
+        body += buildCategoryStatsSection(tasks, sectionNo++);
+    }
+    if (config.includeSourceStats) {
+        body += buildSourceStatsSection(tasks, sectionNo++);
+    }
+    const QString html = wrapHtmlBody(body);
+
     QFile file(outputPath);
     if (!file.open(QIODevice::WriteOnly)) {
         result.errorMessage = QStringLiteral("无法打开输出文件进行写入: %1").arg(outputPath);
@@ -175,7 +286,7 @@ WordExport::ExportResult WordExport::exportAnnualReport(const ExportConfig &conf
 
     result.success = true;
     result.outputPath = outputPath;
-    result.itemCount = tasks.size() + achievements.size();
+    result.itemCount = tasks.size() + exportedAchievements;
     return result;
 }
 
@@ -191,22 +302,21 @@ QString WordExport::escapeHtml(const QString &text)
 QString WordExport::formatAmount(qint64 cents, const QString &unit)
 {
     if (unit == QStringLiteral("wanyuan")) {
-        double wan = cents / 1000000.0;
+        const double wan = cents / 1000000.0;
         return QStringLiteral("%1 万元").arg(QString::number(wan, 'f', 4));
     }
-    // 默认 yuan
-    double yuan = cents / 100.0;
+    const double yuan = cents / 100.0;
     return QStringLiteral("%1 元").arg(QString::number(yuan, 'f', 2));
 }
 
-QString WordExport::buildTitlePage(const ExportConfig &config, int year)
+QString WordExport::buildTitlePage(const ExportConfig &config, int year, ReportPeriod period)
 {
-    QString today = QDate::currentDate().toString(config.dateFormat);
+    const QString today = QDate::currentDate().toString(config.dateFormat);
     QString html;
     html += QStringLiteral("<div class='title-page'>");
     html += QStringLiteral("<h1>") + escapeHtml(config.reportTitle) + QStringLiteral("</h1>");
-    html += QStringLiteral("<div class='title-year'>") + QString::number(year)
-            + QStringLiteral(" 年度</div>");
+    html += QStringLiteral("<div class='title-year'>")
+            + escapeHtml(periodDisplayName(year, period)) + QStringLiteral("</div>");
     html += QStringLiteral("<div class='title-date'>") + escapeHtml(today)
             + QStringLiteral("</div>");
     html += QStringLiteral("</div>");
@@ -214,9 +324,10 @@ QString WordExport::buildTitlePage(const ExportConfig &config, int year)
     return html;
 }
 
-QString WordExport::buildKeyWorkSection(const QList<Task> &tasks, const ExportConfig &config)
+QString WordExport::buildKeyWorkSection(const QList<Task> &tasks,
+                                        const ExportConfig &config,
+                                        int sectionNo)
 {
-    // 筛选重点任务（排除已删除）
     QList<Task> keyTasks;
     for (const Task &t : tasks) {
         if (t.isKeyTask && !t.isDeleted()) {
@@ -226,7 +337,8 @@ QString WordExport::buildKeyWorkSection(const QList<Task> &tasks, const ExportCo
     sortTasksBy(keyTasks, config.sortBy);
 
     QString html;
-    html += QStringLiteral("<h2>一、重点工作开展情况</h2>");
+    html += QStringLiteral("<h2>") + chineseNumber(sectionNo)
+            + QStringLiteral("、重点工作开展情况</h2>");
     if (keyTasks.isEmpty()) {
         html += QStringLiteral("<p>无重点工作记录。</p>");
         return html;
@@ -235,9 +347,10 @@ QString WordExport::buildKeyWorkSection(const QList<Task> &tasks, const ExportCo
     return html;
 }
 
-QString WordExport::buildSpecialWorkSection(const QList<Task> &tasks, const ExportConfig &config)
+QString WordExport::buildSpecialWorkSection(const QList<Task> &tasks,
+                                            const ExportConfig &config,
+                                            int sectionNo)
 {
-    // 筛选非重点任务（排除已删除）
     QList<Task> specialTasks;
     for (const Task &t : tasks) {
         if (!t.isKeyTask && !t.isDeleted()) {
@@ -246,17 +359,17 @@ QString WordExport::buildSpecialWorkSection(const QList<Task> &tasks, const Expo
     }
 
     QString html;
-    html += QStringLiteral("<h2>二、专项工作情况</h2>");
+    html += QStringLiteral("<h2>") + chineseNumber(sectionNo)
+            + QStringLiteral("、专项工作情况</h2>");
     if (specialTasks.isEmpty()) {
         html += QStringLiteral("<p>无专项工作记录。</p>");
         return html;
     }
 
-    // 按 tag 分组，保留首次出现顺序；空 tag 归入“未分类”
     QVector<QString> tagOrder;
     QMap<QString, QList<Task>> tagGroups;
     for (const Task &t : specialTasks) {
-        QString tag = t.tag.trimmed().isEmpty() ? QStringLiteral("未分类") : t.tag;
+        const QString tag = t.tag.trimmed().isEmpty() ? QStringLiteral("未分类") : t.tag;
         if (!tagGroups.contains(tag)) {
             tagOrder.append(tag);
         }
@@ -275,37 +388,203 @@ QString WordExport::buildSpecialWorkSection(const QList<Task> &tasks, const Expo
     return html;
 }
 
+QString WordExport::buildCategoryStatsSection(const QList<Task> &tasks, int sectionNo)
+{
+    QString html;
+    html += QStringLiteral("<h2>") + chineseNumber(sectionNo)
+            + QStringLiteral("、工作分类统计</h2>");
+    if (tasks.isEmpty()) {
+        html += QStringLiteral("<p>无分类统计数据。</p>");
+        return html;
+    }
+
+    struct StatBucket {
+        int total = 0;
+        int completed = 0;
+    };
+    QMap<QString, StatBucket> buckets;
+    for (const Task &t : tasks) {
+        const QString key = t.category.trimmed().isEmpty() ? QStringLiteral("其他") : t.category;
+        buckets[key].total += 1;
+        if (t.isCompleted()) buckets[key].completed += 1;
+    }
+
+    QStringList order = {
+        QStringLiteral("催"), QStringLiteral("查"),
+        QStringLiteral("报"), QStringLiteral("办")
+    };
+    for (auto it = buckets.cbegin(); it != buckets.cend(); ++it) {
+        if (!order.contains(it.key())) order.append(it.key());
+    }
+
+    html += QStringLiteral("<table><thead><tr>");
+    html += QStringLiteral("<th>工作分类</th><th>任务数量</th><th>已完成</th><th>完成率</th><th>占比</th>");
+    html += QStringLiteral("</tr></thead><tbody>");
+
+    int grandTotal = 0;
+    int grandCompleted = 0;
+    for (const QString &cat : order) {
+        const StatBucket bucket = buckets.value(cat);
+        if (bucket.total == 0 && !QStringList({QStringLiteral("催"), QStringLiteral("查"),
+                                               QStringLiteral("报"), QStringLiteral("办")}).contains(cat)) {
+            continue;
+        }
+        grandTotal += bucket.total;
+        grandCompleted += bucket.completed;
+        html += QStringLiteral("<tr>");
+        html += QStringLiteral("<td>") + escapeHtml(cat) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + QString::number(bucket.total) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + QString::number(bucket.completed) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + formatPercent(bucket.completed, bucket.total) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + formatPercent(bucket.total, tasks.size()) + QStringLiteral("</td>");
+        html += QStringLiteral("</tr>");
+    }
+
+    html += QStringLiteral("<tr class='summary-row'>");
+    html += QStringLiteral("<td>合计</td>");
+    html += QStringLiteral("<td>") + QString::number(grandTotal) + QStringLiteral("</td>");
+    html += QStringLiteral("<td>") + QString::number(grandCompleted) + QStringLiteral("</td>");
+    html += QStringLiteral("<td>") + formatPercent(grandCompleted, grandTotal) + QStringLiteral("</td>");
+    html += QStringLiteral("<td>100.0%</td>");
+    html += QStringLiteral("</tr></tbody></table>");
+    return html;
+}
+
+QString WordExport::buildSourceStatsSection(const QList<Task> &tasks, int sectionNo)
+{
+    QString html;
+    html += QStringLiteral("<h2>") + chineseNumber(sectionNo)
+            + QStringLiteral("、工作来源统计</h2>");
+    if (tasks.isEmpty()) {
+        html += QStringLiteral("<p>无来源统计数据。</p>");
+        return html;
+    }
+
+    struct SourceRow {
+        QString source;
+        int total = 0;
+        int completed = 0;
+    };
+    QMap<QString, SourceRow> map;
+    for (const Task &t : tasks) {
+        const QString src = t.source.trimmed().isEmpty() ? QStringLiteral("未填写来源") : t.source.trimmed();
+        auto &row = map[src];
+        row.source = src;
+        row.total += 1;
+        if (t.isCompleted()) row.completed += 1;
+    }
+    QList<SourceRow> rows = map.values();
+    std::sort(rows.begin(), rows.end(), [](const SourceRow &a, const SourceRow &b) {
+        if (a.total != b.total) return a.total > b.total;
+        return a.source < b.source;
+    });
+
+    html += QStringLiteral("<table><thead><tr>");
+    html += QStringLiteral("<th>任务来源</th><th>任务数量</th><th>已完成</th><th>完成率</th><th>占比</th>");
+    html += QStringLiteral("</tr></thead><tbody>");
+
+    int grandTotal = 0;
+    int grandCompleted = 0;
+    for (const SourceRow &r : rows) {
+        grandTotal += r.total;
+        grandCompleted += r.completed;
+        html += QStringLiteral("<tr>");
+        html += QStringLiteral("<td>") + escapeHtml(r.source) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + QString::number(r.total) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + QString::number(r.completed) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + formatPercent(r.completed, r.total) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + formatPercent(r.total, tasks.size()) + QStringLiteral("</td>");
+        html += QStringLiteral("</tr>");
+    }
+
+    html += QStringLiteral("<tr class='summary-row'>");
+    html += QStringLiteral("<td>合计</td>");
+    html += QStringLiteral("<td>") + QString::number(grandTotal) + QStringLiteral("</td>");
+    html += QStringLiteral("<td>") + QString::number(grandCompleted) + QStringLiteral("</td>");
+    html += QStringLiteral("<td>") + formatPercent(grandCompleted, grandTotal) + QStringLiteral("</td>");
+    html += QStringLiteral("<td>100.0%</td>");
+    html += QStringLiteral("</tr></tbody></table>");
+    return html;
+}
+
 QString WordExport::buildAchievementSection(const QList<Achievement> &achievements,
                                             const QList<Task> &tasks,
-                                            const ExportConfig &config)
+                                            const ExportConfig &config,
+                                            int sectionNo)
 {
-    // 构造 taskId -> title 映射，用于展示关联任务
+    // 构造 taskId -> title 映射，跨年任务通过 TaskDao 补全标题
     QMap<int, QString> taskTitleMap;
     for (const Task &t : tasks) {
         taskTitleMap.insert(t.id, t.title);
     }
+    TaskDao taskDao(DatabaseManager::instance().database());
 
-    // 筛选年度成果
     QList<Achievement> annual;
+    QList<Achievement> keyAnnual;
     for (const Achievement &a : achievements) {
-        if (a.isAnnual) {
-            annual.append(a);
+        if (!a.isAnnual) continue;
+        if (!taskTitleMap.contains(a.taskId) && a.taskId > 0) {
+            if (const auto linked = taskDao.findById(a.taskId)) {
+                taskTitleMap.insert(a.taskId, linked->title);
+            }
+        }
+        annual.append(a);
+        if (a.isKeyAchievement) {
+            keyAnnual.append(a);
         }
     }
 
     QString html;
-    html += QStringLiteral("<h2>三、主要工作成效</h2>");
+    html += QStringLiteral("<h2>") + chineseNumber(sectionNo)
+            + QStringLiteral("、主要工作成效</h2>");
+
     if (annual.isEmpty()) {
-        html += QStringLiteral("<p>无年度工作成效记录。</p>");
+        html += QStringLiteral("<p>无纳入总结的工作成效记录。</p>");
         return html;
     }
 
+    // 重点成果摘要子节（受 config.includeKeyAchievements 控制）
+    if (config.includeKeyAchievements) {
+        html += QStringLiteral("<h3>重点工作成效摘要</h3>");
+        if (keyAnnual.isEmpty()) {
+            html += QStringLiteral("<p>本周期暂无标记为重点的工作成效。</p>");
+        } else {
+            html += QStringLiteral("<ul>");
+            for (const Achievement &a : keyAnnual) {
+                QString line = QStringLiteral("<li><strong>") + escapeHtml(a.workContent)
+                               + QStringLiteral("</strong>");
+                if (!a.workObject.trimmed().isEmpty()) {
+                    line += QStringLiteral("（对象：") + escapeHtml(a.workObject.trimmed())
+                            + QStringLiteral("）");
+                }
+                if (a.resultCount > 0 || a.resultAmount > 0) {
+                    QStringList metrics;
+                    if (a.resultCount > 0) metrics << QStringLiteral("数量 %1").arg(a.resultCount);
+                    if (a.resultAmount > 0) metrics << QStringLiteral("金额 %1").arg(formatAmount(a.resultAmount, config.amountUnit));
+                    line += QStringLiteral("：") + escapeHtml(metrics.join(QStringLiteral("，")));
+                }
+                if (!a.description.trimmed().isEmpty()) {
+                    line += QStringLiteral("。说明：") + escapeMultilineHtml(a.description);
+                }
+                line += QStringLiteral("</li>");
+                html += line;
+            }
+            html += QStringLiteral("</ul>");
+        }
+    }
+
+    if (!config.includeAchievements) {
+        return html;
+    }
+
+    html += QStringLiteral("<h3>工作成效明细表</h3>");
     html += QStringLiteral("<table>");
     html += QStringLiteral("<thead><tr>");
     html += QStringLiteral("<th>工作内容</th>");
     html += QStringLiteral("<th>工作对象</th>");
     html += QStringLiteral("<th>成果数量</th>");
     html += QStringLiteral("<th>成果金额</th>");
+    html += QStringLiteral("<th>成果说明</th>");
     html += QStringLiteral("<th>重点</th>");
     html += QStringLiteral("<th>关联任务</th>");
     html += QStringLiteral("</tr></thead><tbody>");
@@ -315,25 +594,26 @@ QString WordExport::buildAchievementSection(const QList<Achievement> &achievemen
     for (const Achievement &a : annual) {
         totalAmount += a.resultAmount;
         totalCount += a.resultCount;
-        QString isKey = a.isKeyAchievement ? QStringLiteral("是") : QStringLiteral("否");
-        QString taskTitle = taskTitleMap.value(a.taskId);
+        const QString isKey = a.isKeyAchievement ? QStringLiteral("是") : QStringLiteral("否");
+        const QString taskTitle = taskTitleMap.value(a.taskId);
         html += QStringLiteral("<tr>");
         html += QStringLiteral("<td>") + escapeHtml(a.workContent) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + escapeHtml(a.workObject) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + QString::number(a.resultCount) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + formatAmount(a.resultAmount, config.amountUnit) + QStringLiteral("</td>");
+        html += QStringLiteral("<td>") + escapeMultilineHtml(a.description) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + isKey + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + escapeHtml(taskTitle) + QStringLiteral("</td>");
         html += QStringLiteral("</tr>");
     }
 
-    // 合计行
     if (config.includeAmountSummary) {
         html += QStringLiteral("<tr class='summary-row'>");
         html += QStringLiteral("<td>合计</td>");
         html += QStringLiteral("<td></td>");
         html += QStringLiteral("<td>") + QString::number(totalCount) + QStringLiteral("</td>");
         html += QStringLiteral("<td>") + formatAmount(totalAmount, config.amountUnit) + QStringLiteral("</td>");
+        html += QStringLiteral("<td></td>");
         html += QStringLiteral("<td></td>");
         html += QStringLiteral("<td></td>");
         html += QStringLiteral("</tr>");
@@ -357,7 +637,9 @@ QString WordExport::wrapHtmlBody(const QString &bodyContent)
     html += QStringLiteral("body { font-family: '宋体', SimSun, serif; font-size: 12pt; line-height: 1.6; }");
     html += QStringLiteral("h1 { text-align: center; font-size: 24pt; }");
     html += QStringLiteral("h2 { font-size: 16pt; margin-top: 18pt; }");
-    html += QStringLiteral("h3 { font-size: 14pt; }");
+    html += QStringLiteral("h3 { font-size: 14pt; margin-top: 12pt; }");
+    html += QStringLiteral("ul { margin: 6pt 0 10pt 18pt; }");
+    html += QStringLiteral("li { margin-bottom: 4pt; }");
     html += QStringLiteral("table { border-collapse: collapse; width: 100%; margin: 6pt 0; }");
     html += QStringLiteral("td, th { border: 1px solid #000; padding: 4pt 6pt; font-size: 11pt; }");
     html += QStringLiteral("th { background: #e8e8e8; }");

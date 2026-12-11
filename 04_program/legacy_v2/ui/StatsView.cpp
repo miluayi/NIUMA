@@ -21,9 +21,12 @@
 
 #include "application/stats/StatsUseCase.h"
 #include "ui/Spacing.h"
-#include "ui/widgets/HeatmapWidget.h"
-#include "ui/widgets/TrendChart.h"
 #include "ui/widgets/CategoryBadge.h"
+#include "ui/widgets/HeatmapWidget.h"
+#include "ui/widgets/ListFilterControls.h"
+#include "ui/widgets/TrendChart.h"
+#include "ui/widgets/YearPicker.h"
+#include "utils/WordExport.h"
 
 // ============================================================================
 // 构造
@@ -107,7 +110,7 @@ QFrame* StatsView::buildPageHeader()
     QLabel *titleLabel = new QLabel(QStringLiteral("\u7EDF\u8BA1"), header);  // 统计
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     headerLayout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(
@@ -115,7 +118,7 @@ QFrame* StatsView::buildPageHeader()
         header);  // 查看任务统计、月度趋势与工作密度热力图
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel->setFont(subtitleFont);
-    subtitleLabel->setStyleSheet("color:#0F172A;");
+    subtitleLabel->setStyleSheet("color:#475569;");
     headerLayout->addWidget(subtitleLabel);
 
     return header;
@@ -127,6 +130,45 @@ QWidget* StatsView::buildStatsTab()
     QVBoxLayout *layout = new QVBoxLayout(tab);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(Spacing::LG);
+
+    // === 统计时间范围筛选栏 ===
+    QHBoxLayout *filterRow = new QHBoxLayout();
+    filterRow->setContentsMargins(0, 0, 0, 0);
+    filterRow->setSpacing(Spacing::SM);
+
+    QLabel *rangeLabel = new QLabel(QStringLiteral("统计范围"), tab);
+    rangeLabel->setStyleSheet("font-size:13px; color:#475569; border:none; background:transparent;");
+    filterRow->addWidget(rangeLabel);
+
+    statsYearCombo_ = new YearPicker(tab);
+    statsYearCombo_->setObjectName("statsYearCombo");
+    statsYearCombo_->setFixedWidth(148);
+    ListFilterControls::reloadYears(statsYearCombo_, {});
+    {
+        const QSignalBlocker blocker(statsYearCombo_);
+        const int allIdx = statsYearCombo_->findData(0);
+        if (allIdx >= 0) statsYearCombo_->setCurrentIndex(allIdx);
+    }
+    connect(statsYearCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &StatsView::onStatsRangeChanged);
+    filterRow->addWidget(statsYearCombo_);
+
+    statsPeriodCombo_ = new QComboBox(tab);
+    statsPeriodCombo_->setObjectName("statsPeriodCombo");
+    statsPeriodCombo_->setFixedWidth(128);
+    statsPeriodCombo_->addItem(QStringLiteral("全年"), static_cast<int>(WordExport::ReportPeriod::FullYear));
+    statsPeriodCombo_->addItem(QStringLiteral("第一季度"), static_cast<int>(WordExport::ReportPeriod::Q1));
+    statsPeriodCombo_->addItem(QStringLiteral("第二季度"), static_cast<int>(WordExport::ReportPeriod::Q2));
+    statsPeriodCombo_->addItem(QStringLiteral("第三季度"), static_cast<int>(WordExport::ReportPeriod::Q3));
+    statsPeriodCombo_->addItem(QStringLiteral("第四季度"), static_cast<int>(WordExport::ReportPeriod::Q4));
+    statsPeriodCombo_->addItem(QStringLiteral("上半年"), static_cast<int>(WordExport::ReportPeriod::FirstHalf));
+    statsPeriodCombo_->addItem(QStringLiteral("下半年"), static_cast<int>(WordExport::ReportPeriod::SecondHalf));
+    statsPeriodCombo_->setEnabled(false);
+    connect(statsPeriodCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &StatsView::onStatsRangeChanged);
+    filterRow->addWidget(statsPeriodCombo_);
+    filterRow->addStretch();
+    layout->addLayout(filterRow);
 
     // === 汇总统计（4 个小卡片）===
     QHBoxLayout *statsRow = new QHBoxLayout();
@@ -348,32 +390,58 @@ QFrame* StatsView::createCard(const QString &title, const QString &objectName, Q
 
 void StatsView::refresh()
 {
+    if (statsYearCombo_) {
+        const int prevYear = statsYearCombo_->currentData().toInt();
+        ListFilterControls::reloadYears(statsYearCombo_, StatsUseCase().distinctYears());
+        const int idx = statsYearCombo_->findData(prevYear);
+        if (idx >= 0) {
+            QSignalBlocker blocker(*statsYearCombo_);
+            statsYearCombo_->setCurrentIndex(idx);
+        }
+    }
     loadStats();
-    // 同步趋势图与热力图年份到当前年
-    int currentYear = QDate::currentDate().year();
-    if (trendYearCombo_) {
-        int idx = trendYearCombo_->findData(currentYear);
-        if (idx >= 0) {
-            QSignalBlocker blocker(*trendYearCombo_);
-            trendYearCombo_->setCurrentIndex(idx);
+
+    // 保留用户当前在趋势图/热力图选择的年份，不强制跳回当年
+    const int currentYear = QDate::currentDate().year();
+    int trendYear = trendYearCombo_ ? trendYearCombo_->currentData().toInt() : currentYear;
+    if (trendYear <= 0) trendYear = currentYear;
+    int heatmapYear = heatmapYearCombo_ ? heatmapYearCombo_->currentData().toInt() : currentYear;
+    if (heatmapYear <= 0) heatmapYear = currentYear;
+
+    loadTrendChart(trendYear);
+    loadHeatmap(heatmapYear);
+}
+
+void StatsView::onStatsRangeChanged()
+{
+    if (statsYearCombo_ && statsPeriodCombo_) {
+        const int selectedYear = statsYearCombo_->currentData().toInt();
+        statsPeriodCombo_->setEnabled(selectedYear > 0);
+        if (selectedYear <= 0 && statsPeriodCombo_->currentIndex() != 0) {
+            const QSignalBlocker blocker(statsPeriodCombo_);
+            statsPeriodCombo_->setCurrentIndex(0);
         }
     }
-    if (heatmapYearCombo_) {
-        int idx = heatmapYearCombo_->findData(currentYear);
-        if (idx >= 0) {
-            QSignalBlocker blocker(*heatmapYearCombo_);
-            heatmapYearCombo_->setCurrentIndex(idx);
-        }
-    }
-    loadTrendChart(currentYear);
-    loadHeatmap(currentYear);
+    loadStats();
 }
 
 void StatsView::loadStats()
 {
-    // 全量统计：使用极宽日期范围覆盖所有数据
     QDate start(2000, 1, 1);
     QDate end(2099, 12, 31);
+    if (statsYearCombo_) {
+        const int selectedYear = statsYearCombo_->currentData().toInt();
+        if (selectedYear > 0) {
+            const auto period = statsPeriodCombo_
+                ? static_cast<WordExport::ReportPeriod>(statsPeriodCombo_->currentData().toInt())
+                : WordExport::ReportPeriod::FullYear;
+            const auto range = WordExport::periodDateRange(selectedYear, period);
+            if (range.first.isValid() && range.second.isValid()) {
+                start = range.first;
+                end = range.second;
+            }
+        }
+    }
 
     const StatsUseCase useCase;
 
@@ -462,34 +530,55 @@ void StatsView::loadSourceDistribution(const QList<SourceStat> &stats)
     clearLayout(sourceLayout_);
 
     if (stats.isEmpty()) {
-        QLabel *empty = new QLabel(QStringLiteral("\u6682\u65E0\u6570\u636E"));  // 暂无数据
+        QLabel *empty = new QLabel(QStringLiteral("暂无数据"));
         empty->setObjectName("statsSourceEmpty");
-        empty->setStyleSheet("color:#0F172A; font-size:14px; border:none; background:transparent;");
+        empty->setStyleSheet("color:#64748B; font-size:14px; border:none; background:transparent;");
         sourceLayout_->addWidget(empty);
         return;
     }
 
-    for (int i = 0; i < stats.size(); ++i) {
-        const SourceStat &s = stats[i];
-        QFrame *row = new QFrame();
-        QString borderStyle = (i < stats.size() - 1) ? "border-bottom:1px solid #F1F5F9;" : "border-bottom:none;";
-        row->setStyleSheet(
-            QString("QFrame { %1 border-top:none; border-left:none; border-right:none; background:transparent; }").arg(borderStyle)
-        );
+    int maxCount = 0;
+    int totalCount = 0;
+    for (const SourceStat &s : stats) {
+        if (s.count > maxCount) maxCount = s.count;
+        totalCount += s.count;
+    }
 
-        QHBoxLayout *rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, 4, 0, 4);
-        rowLayout->setSpacing(0);
+    for (const SourceStat &s : stats) {
+        QVBoxLayout *itemLayout = new QVBoxLayout();
+        itemLayout->setSpacing(4);
 
-        QLabel *nameLabel = new QLabel(s.source.isEmpty() ? QStringLiteral("\u672A\u77E5\u6765\u6E90") : s.source);
-        nameLabel->setStyleSheet("font-size:14px; color:#0F172A; border:none; background:transparent;");
+        QHBoxLayout *rowLayout = new QHBoxLayout();
+        rowLayout->setContentsMargins(0, 2, 0, 0);
+        rowLayout->setSpacing(6);
+
+        QLabel *nameLabel = new QLabel(s.source.isEmpty() ? QStringLiteral("未知来源") : s.source);
+        nameLabel->setStyleSheet("font-size:14px; color:#111827; border:none; background:transparent;");
         rowLayout->addWidget(nameLabel);
         rowLayout->addStretch();
-        QLabel *countLabel = new QLabel(QStringLiteral("%1 \u9879").arg(s.count));  // N 项
-        countLabel->setStyleSheet("font-size:14px; color:#0F172A; border:none; background:transparent;");
+
+        QLabel *countLabel = new QLabel(QStringLiteral("%1 项").arg(s.count));
+        countLabel->setStyleSheet("font-size:14px; color:#111827; border:none; background:transparent;");
         rowLayout->addWidget(countLabel);
 
-        sourceLayout_->addWidget(row);
+        const double share = totalCount > 0 ? (s.count * 100.0 / totalCount) : 0.0;
+        QLabel *pctLabel = new QLabel(QStringLiteral("(%1%)").arg(QString::number(share, 'f', 1)));
+        pctLabel->setStyleSheet("font-size:12px; color:#64748B; border:none; background:transparent;");
+        rowLayout->addWidget(pctLabel);
+        itemLayout->addLayout(rowLayout);
+
+        QProgressBar *bar = new QProgressBar();
+        bar->setRange(0, 100);
+        bar->setFixedHeight(6);
+        bar->setTextVisible(false);
+        const int barPercent = maxCount > 0 ? static_cast<int>(static_cast<double>(s.count) / maxCount * 100) : 0;
+        bar->setValue(barPercent);
+        bar->setStyleSheet(
+            "QProgressBar { background:#F1F5F9; border:none; border-radius:3px; }"
+            "QProgressBar::chunk { background:#64748B; border-radius:3px; }");
+        itemLayout->addWidget(bar);
+
+        sourceLayout_->addLayout(itemLayout);
     }
 }
 
@@ -555,6 +644,6 @@ void StatsView::clearLayout(QLayout *layout)
 QString StatsView::categoryColorHex(const QString &category) const
 {
     if (QStringList{QStringLiteral("催"),QStringLiteral("查"),QStringLiteral("报"),QStringLiteral("办")}.contains(category))
-        return TaskItemDelegate::categoryBgColor(category).name();
+        return TaskItemDelegate::categoryAccentColor(category).name();
     return "#2463EB";  // 默认
 }

@@ -3,6 +3,11 @@
 #include "database/DatabaseManager.h"
 #include "database/TaskDao.h"
 
+QList<int> StatsUseCase::distinctYears() const
+{
+    return TaskDao(DatabaseManager::instance().database()).getDistinctYears();
+}
+
 TaskStats StatsUseCase::summary(const QDate &start, const QDate &end) const
 {
     return TaskDao(DatabaseManager::instance().database()).getStatsByDateRange(start, end);

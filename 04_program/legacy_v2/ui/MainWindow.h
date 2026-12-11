@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <QFutureWatcher>
 #include <QMainWindow>
 #include <QVector>
 
@@ -74,7 +75,7 @@ private:
     void onEditRequested(int taskId);
     void onCreateReferenceClicked();
     void onReferenceClicked(int refId);
-    void onExportAchievements(int year);
+    void onExportAchievements(int year, int period = 0);
     void onSidebarRowChanged(int row);
     void onCheckNewDay();
     void refreshAllViews();
@@ -91,6 +92,7 @@ private:
 
     void updateSidebarSpacer();
     void updateNavigationButtons();
+    void scheduleWorkDirSizeCalculation(const QString &workDir);
 
     TitleBar *titleBar_;
     QListWidget *sidebar_;
@@ -99,6 +101,10 @@ private:
     QLabel *dbStatusLabel_;
     QLabel *taskCountLabel_;
     QLabel *workDirLabel_;
+    QFutureWatcher<qint64> *workDirSizeWatcher_ = nullptr;
+    QString cachedWorkDirPath_;
+    qint64 cachedWorkDirBytes_ = -1;
+    quint64 workDirSizeGeneration_ = 0;
     TaskListView *taskListView_;
     ReferenceView *referenceView_;
     AchievementView *achievementView_;

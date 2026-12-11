@@ -88,6 +88,7 @@ public:
     // 统计相关
     int countByStatus(const QString &status);
     int countByDateRange(const QDate &start, const QDate &end);
+    int countCompletedInDateRange(const QDate &start, const QDate &end);
 
     // Phase 6 统计方法
     // 按日期范围汇总统计（create_time 在范围内，排除已删除）

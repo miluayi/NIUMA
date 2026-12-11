@@ -29,10 +29,13 @@ class QComboBox;
 class QDateEdit;
 class QPushButton;
 class QLabel;
+class QResizeEvent;
+class QShowEvent;
 class QStackedWidget;
 class TaskTableModel;
 class TaskItemDelegate;
 class PaginationWidget;
+class SearchStatusBanner;
 struct TaskListData;
 
 class TaskListView : public QWidget {
@@ -44,7 +47,7 @@ public:
     void refresh();
     void showCreatedTask();
     TaskFilter currentFilter() const;
-    void searchFor(const QString &keyword);
+    void searchFor(const QString &keyword, bool allYears = false);
 
 signals:
     void taskClicked(int taskId);
@@ -53,6 +56,7 @@ signals:
 
 private slots:
     void onSearchClicked();
+    void onClearSearch();
     void onResetClicked();
     void onCreateTaskClicked();
     void onTaskDoubleClicked(const QModelIndex &index);
@@ -77,11 +81,13 @@ private:
     QPushButton *resetBtn_;
 
     // 表格
+    SearchStatusBanner *searchBanner_ = nullptr;
     QTableView *tableView_;
     TaskTableModel *model_;
     TaskItemDelegate *delegate_;
     QStackedWidget *tableStateStack_;
     QLabel *emptyStateLabel_;
+    QPushButton *emptyClearBtn_ = nullptr;
 
     // 分页
     PaginationWidget *pagination_;
@@ -89,6 +95,8 @@ private:
     // 筛选状态
     TaskFilter filter_;
     bool dateRangeEdited_ = false;
+    bool userResizedTitle_ = false;
+    bool adjustingColumns_ = false;
 
     void setupUI();
     void setupFilterBar();
@@ -99,7 +107,11 @@ private:
     void applyListData(const TaskListData &data);
     void resetFilter();
     void setColumnWidths();
+    void stretchTitleColumn();
+    void positionEmptyClearButton();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 };

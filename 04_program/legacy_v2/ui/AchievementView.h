@@ -1,20 +1,6 @@
 /**
  * @file AchievementView.h
- * @brief 年度成果页面（T4.3）
- *
- * 布局：
- *   QVBoxLayout
- *   ├── page-header（标题"年度成果" + 副标题 + 年份选择 QComboBox + "导出总结"按钮）
- *   ├── stats-card（4 项统计：成果总数 / 累计金额 / 重点成果 / 成果率）
- *   ├── 表格区（QFrame#Card 包裹 QTableView，含操作列）
- *   └── 分页（PaginationWidget，50 条/页）
- *
- * 信号：
- *   - exportRequested(int year)：点击"导出总结"按钮时发射，MainWindow 处理 WordExport
- *
- * 依赖：Qt5 Widgets、application/achievement/AchievementUseCase、
- *       ui/widgets/PaginationWidget、utils/AmountUtil
- * 文档：task.md T4.3、qt_implementation_guide.md 3.4、coding.md 第七章
+ * @brief 年度成果页面（支持年度/季度/半年度筛选、关键词检索与 Word 总结导出）
  */
 #pragma once
 
@@ -22,14 +8,21 @@
 #include <QWidget>
 
 #include "application/achievement/AchievementUseCase.h"
+#include "utils/WordExport.h"
 
-class QTableView;
+class QCheckBox;
 class QComboBox;
-class QPushButton;
 class QLabel;
-class QVBoxLayout;
+class QLineEdit;
+class QPushButton;
+class QResizeEvent;
+class QShowEvent;
 class QStandardItemModel;
+class QTableView;
+class QVBoxLayout;
 class PaginationWidget;
+class SearchStatusBanner;
+class YearPicker;
 
 class AchievementView : public QWidget {
     Q_OBJECT
@@ -37,42 +30,58 @@ class AchievementView : public QWidget {
 public:
     explicit AchievementView(QWidget *parent = nullptr);
 
-    // 刷新数据（重新加载当前年份）
     void refresh();
 
 signals:
-    void exportRequested(int year);
+    void exportRequested(int year, int period);
     void taskClicked(int taskId);
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private slots:
     void onYearChanged(int index);
+    void onPeriodChanged(int index);
+    void onSearchClicked();
+    void onClearSearch();
+    void onResetClicked();
     void onExportClicked();
     void onPageChanged(int page);
 
 private:
-    // 头部控件
-    QComboBox *yearCombo_;
+    YearPicker *yearCombo_;
+    QComboBox *periodCombo_;
     QPushButton *exportBtn_;
 
-    // 统计标签
+    QLineEdit *searchEdit_;
+    QCheckBox *keyOnlyCheck_;
+    QPushButton *searchBtn_;
+    QPushButton *resetBtn_;
+
     QLabel *statTotalLabel_;
     QLabel *statAmountLabel_;
     QLabel *statKeyLabel_;
     QLabel *statRateLabel_;
 
-    // 表格
+    SearchStatusBanner *searchBanner_;
     QTableView *tableView_;
     QStandardItemModel *model_;
-
-    // 分页
+    QWidget *emptyContainer_;
+    QLabel *emptyLabel_;
+    QPushButton *emptyClearBtn_;
     PaginationWidget *pagination_;
 
-    // 状态
     int currentYear_;
+    WordExport::ReportPeriod currentPeriod_;
+    QString activeKeyword_;
     int currentPage_;
-    QList<AchievementListItem> allAchievements_;  // 当前年份全部成果缓存（分页切片用）
+    bool userResizedContent_ = false;
+    bool adjustingColumns_ = false;
+    QList<AchievementListItem> periodAchievements_;
+    QList<AchievementListItem> filteredAchievements_;
+    int periodCompletedTasks_ = 0;
 
-    // 列枚举
     enum Column {
         ColTaskNo = 0,     // 编号
         ColWorkContent,    // 工作内容
@@ -87,12 +96,16 @@ private:
 
     void setupUI();
     void setupHeader(QVBoxLayout *mainLayout);
+    void setupFilterBar(QVBoxLayout *mainLayout);
     void setupStatsCard(QVBoxLayout *mainLayout);
     void setupTable(QVBoxLayout *mainLayout);
     void loadYearOptions();
     void loadData();
+    void applyFiltersAndDisplay();
     void fillTablePage();
+    void updateEmptyState(int total);
     void setRowActions(int row, const AchievementListItem &item);
     void updateStats(int totalCount, qint64 totalAmount, int keyCount, int completedCount);
     void setColumnWidths();
+    void stretchContentColumn();
 };

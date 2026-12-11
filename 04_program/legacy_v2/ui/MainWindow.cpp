@@ -42,6 +42,7 @@
 #include "RecycleBinView.h"
 #include "ScanImportDialog.h"
 #include "application/home/HomeCommandUseCase.h"
+#include "application/search/GlobalSearchUseCase.h"
 #include "application/settings/SettingsUseCase.h"
 #include "application/maintenance/MainWindowMaintenanceUseCase.h"
 #include "service/BackupService.h"
@@ -50,10 +51,13 @@
 
 #include <QApplication>
 #include <QDate>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFont>
+#include <QFutureWatcher>
 #include <QComboBox>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -152,7 +156,12 @@ MainWindow::MainWindow(QWidget *parent)
 #endif
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    if (workDirSizeWatcher_ && workDirSizeWatcher_->isRunning()) {
+        workDirSizeWatcher_->waitForFinished();
+    }
+}
 
 #ifdef Q_OS_WIN
 bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *result)
@@ -353,7 +362,46 @@ void MainWindow::setupUI()
         ToastWidget::show(this, ToastWidget::Success, QStringLiteral("刷新完成"));
     });
     connect(titleBar_, &TitleBar::createTaskClicked, this, &MainWindow::onCreateTaskClicked);
+    connect(titleBar_, &TitleBar::searchQueryChanged, this, [this](const QString &keyword) {
+        const GlobalSearchResponse response = GlobalSearchUseCase().search(keyword, 5);
+        QList<TitleBar::SearchCandidate> candidates;
+        candidates.reserve(response.topItems.size());
+        for (const GlobalSearchResult &item : response.topItems) {
+            TitleBar::SearchCandidate c;
+            c.kind = static_cast<int>(item.kind);
+            c.id = item.id;
+            c.code = item.code;
+            c.title = item.title;
+            c.category = item.category;
+            c.status = item.status;
+            c.matchHint = item.matchHint;
+            c.isKey = item.isKey;
+            candidates.append(c);
+        }
+        titleBar_->setSearchCandidates(keyword, candidates, response.totalCount);
+    });
+    connect(titleBar_, &TitleBar::searchCandidateSelected, this, [this](int kind, int id) {
+        if (kind == static_cast<int>(GlobalSearchResult::Kind::Reference)) {
+            onReferenceClicked(id);
+        } else {
+            onTaskClicked(id);
+        }
+    });
     connect(titleBar_, &TitleBar::searchSubmitted, this, [this](const QString &text) {
+        const QString trimmed = text.trimmed();
+        if (!trimmed.isEmpty()) {
+            const GlobalSearchResponse response = GlobalSearchUseCase().search(trimmed, 1);
+            if (response.taskCount == 0 && response.referenceCount > 0 && referenceView_) {
+                sidebar_->setCurrentRow(3);
+                referenceView_->searchFor(trimmed, true);
+                return;
+            }
+            sidebar_->setCurrentRow(1);
+            if (taskListView_) {
+                taskListView_->searchFor(text, response.taskCount > 0);
+            }
+            return;
+        }
         sidebar_->setCurrentRow(1);
         if (taskListView_) taskListView_->searchFor(text);
     });
@@ -592,6 +640,8 @@ void MainWindow::setupPeriodicTaskPage()
             this, &MainWindow::onCreatePeriodicTaskClicked);
     connect(periodicTaskView_, &PeriodicTaskView::editPeriodicTask,
             this, &MainWindow::onEditPeriodicTask);
+    connect(periodicTaskView_, &PeriodicTaskView::generateTaskRequested,
+            this, &MainWindow::onCreatePeriodicTaskFromTemplate);
 
     // Initial refresh
     periodicTaskView_->refresh();
@@ -633,14 +683,59 @@ void MainWindow::onCheckNewDay()
     }
 }
 
+void MainWindow::scheduleWorkDirSizeCalculation(const QString &workDir)
+{
+    if (workDir.isEmpty()) {
+        cachedWorkDirPath_.clear();
+        cachedWorkDirBytes_ = -1;
+        return;
+    }
+    if (!workDirSizeWatcher_) {
+        workDirSizeWatcher_ = new QFutureWatcher<qint64>(this);
+        connect(workDirSizeWatcher_, &QFutureWatcher<qint64>::finished, this, [this]() {
+            if (!workDirSizeWatcher_) return;
+            const quint64 doneGen = workDirSizeWatcher_->property("generation").toULongLong();
+            const QString doneDir = workDirSizeWatcher_->property("workDir").toString();
+            if (doneGen != workDirSizeGeneration_ || doneDir != cachedWorkDirPath_) {
+                return;
+            }
+            cachedWorkDirBytes_ = workDirSizeWatcher_->result();
+            if (dbStatusLabel_ && !cachedWorkDirPath_.isEmpty()) {
+                dbStatusLabel_->setText(QStringLiteral("数据库: 就绪  ·  工作目录: %1")
+                    .arg(QLocale().formattedDataSize(cachedWorkDirBytes_, 1)));
+            }
+        });
+    }
+    // 已有针对同一目录的后台统计在进行时直接复用，避免老电脑重复全盘扫目录
+    if (workDirSizeWatcher_->isRunning()
+        && workDirSizeWatcher_->property("workDir").toString() == workDir) {
+        return;
+    }
+    const quint64 generation = ++workDirSizeGeneration_;
+    workDirSizeWatcher_->setProperty("generation", QVariant::fromValue(generation));
+    workDirSizeWatcher_->setProperty("workDir", workDir);
+    workDirSizeWatcher_->setFuture(QtConcurrent::run([workDir]() {
+        return MainWindowMaintenanceUseCase::calculateWorkDirSize(workDir);
+    }));
+}
+
 void MainWindow::refreshStatusBar()
 {
-    const MainWindowStatus status = MainWindowMaintenanceUseCase().status();
+    const MainWindowStatus status = MainWindowMaintenanceUseCase().statusFast();
+    const bool dirChanged = status.workDir != cachedWorkDirPath_;
+    if (dirChanged) {
+        cachedWorkDirPath_ = status.workDir;
+        cachedWorkDirBytes_ = -1;
+    }
     if (dbStatusLabel_) {
-        dbStatusLabel_->setText(status.workDir.isEmpty()
-            ? QStringLiteral("数据库: 就绪  ·  工作目录: 未设置")
-            : QStringLiteral("数据库: 就绪  ·  工作目录: %1")
-                .arg(QLocale().formattedDataSize(status.workDirBytes, 1)));
+        if (status.workDir.isEmpty()) {
+            dbStatusLabel_->setText(QStringLiteral("数据库: 就绪  ·  工作目录: 未设置"));
+        } else if (cachedWorkDirBytes_ >= 0) {
+            dbStatusLabel_->setText(QStringLiteral("数据库: 就绪  ·  工作目录: %1")
+                .arg(QLocale().formattedDataSize(cachedWorkDirBytes_, 1)));
+        } else {
+            dbStatusLabel_->setText(QStringLiteral("数据库: 就绪  ·  工作目录: 计算中..."));
+        }
     }
     if (taskCountLabel_ || workDirLabel_) {
         if (taskCountLabel_) {
@@ -651,6 +746,9 @@ void MainWindow::refreshStatusBar()
         } else if (workDirLabel_) {
             workDirLabel_->setText("工作目录: " + status.workDir);
         }
+    }
+    if (!status.workDir.isEmpty()) {
+        scheduleWorkDirSizeCalculation(status.workDir);
     }
 }
 
@@ -775,25 +873,28 @@ void MainWindow::onReferenceClicked(int refId)
     }
 }
 
-void MainWindow::onExportAchievements(int year)
+void MainWindow::onExportAchievements(int year, int period)
 {
-    QString defaultFileName = QString("年度工作总结_%1.doc").arg(year);
+    const auto reportPeriod = static_cast<WordExport::ReportPeriod>(period);
+    const QString periodName = WordExport::periodDisplayName(year, reportPeriod);
+    const QString defaultFileName = QStringLiteral("工作总结_%1.doc")
+        .arg(WordExport::periodFileTag(year, reportPeriod));
     QString outputPath = QFileDialog::getSaveFileName(
-        this, "导出年度工作总结", defaultFileName,
-        "Word 文档 (*.doc);;所有文件 (*.*)");
+        this, QStringLiteral("导出%1工作总结").arg(periodName), defaultFileName,
+        QStringLiteral("Word 文档 (*.doc);;所有文件 (*.*)"));
 
     if (outputPath.isEmpty()) {
         return;  // user cancelled
     }
 
     // Show progress dialog during export
-    QProgressDialog progress("正在导出年度工作总结...", QString(), 0, 0, this);
+    QProgressDialog progress(QStringLiteral("正在导出%1工作总结...").arg(periodName), QString(), 0, 0, this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
     progress.setCancelButton(nullptr);
     progress.show();
 
-    WordExport::ExportResult result = AchievementUseCase().exportAnnualReport(year, outputPath);
+    WordExport::ExportResult result = AchievementUseCase().exportReport(year, reportPeriod, outputPath);
 
     progress.close();
 
@@ -909,24 +1010,50 @@ void MainWindow::onInitCompleted()
 
 void MainWindow::onBackupRequested()
 {
-    const MainWindowStatus status = MainWindowMaintenanceUseCase().status();
-    if (status.workDir.isEmpty()) {
+    const MainWindowStatus fast = MainWindowMaintenanceUseCase().statusFast();
+    if (fast.workDir.isEmpty()) {
         StyledMessageBox::warning(this, QStringLiteral("无法备份"),
                                   QStringLiteral("请先设置工作目录。"));
         return;
     }
+    qint64 dirBytes = (cachedWorkDirPath_ == fast.workDir && cachedWorkDirBytes_ >= 0)
+        ? cachedWorkDirBytes_
+        : MainWindowMaintenanceUseCase::calculateWorkDirSize(fast.workDir);
+    cachedWorkDirPath_ = fast.workDir;
+    cachedWorkDirBytes_ = dirBytes;
+
     const int mode = StyledMessageBox::choice(this, QStringLiteral("选择备份方式"),
         QStringLiteral("全量备份包含全部任务附件；简易备份保留任务数据、目录结构和信息文件。\n当前工作目录体积：%1")
-            .arg(QLocale().formattedDataSize(status.workDirBytes, 1)),
+            .arg(QLocale().formattedDataSize(dirBytes, 1)),
         QStringLiteral("全量备份"), QStringLiteral("简易备份"));
     if (mode == 0) return;
-    if (mode == 1 && StyledMessageBox::question(this, QStringLiteral("确认全量备份"),
+    const bool isFull = (mode == 1);
+    if (isFull && StyledMessageBox::question(this, QStringLiteral("确认全量备份"),
             QStringLiteral("将复制整个工作目录（%1），大文件可能需要较长时间。是否继续？")
-                .arg(QLocale().formattedDataSize(status.workDirBytes, 1)),
+                .arg(QLocale().formattedDataSize(dirBytes, 1)),
             QStringLiteral("开始备份"), QStringLiteral("取消")) != StyledMessageBox::Yes) return;
-    if (MainWindowMaintenanceUseCase().manualBackup(mode == 1)) {
+
+    QProgressDialog progress(
+        isFull ? QStringLiteral("正在执行全量备份，请稍候...") : QStringLiteral("正在执行简易备份，请稍候..."),
+        QString(), 0, 0, this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setCancelButton(nullptr);
+    progress.show();
+    QApplication::processEvents();
+
+    QFutureWatcher<bool> watcher;
+    QEventLoop loop;
+    connect(&watcher, &QFutureWatcher<bool>::finished, &loop, &QEventLoop::quit);
+    watcher.setFuture(QtConcurrent::run([isFull]() {
+        return MainWindowMaintenanceUseCase().manualBackup(isFull);
+    }));
+    loop.exec();
+    progress.close();
+
+    if (watcher.result()) {
         ToastWidget::show(this, ToastWidget::Success,
-                          mode == 1 ? QStringLiteral("全量备份成功") : QStringLiteral("简易备份成功"));
+                          isFull ? QStringLiteral("全量备份成功") : QStringLiteral("简易备份成功"));
         Logger::instance().info(QStringLiteral("手动备份成功"));
         if (settingsView_) {
             settingsView_->refresh();
@@ -968,12 +1095,25 @@ void MainWindow::onRestoreRequested()
         return;
     }
 
-    if (MainWindowMaintenanceUseCase().restoreBackup(niumaPath)) {
-        ToastWidget::show(this, ToastWidget::Success, QStringLiteral("恢复成功，请重启应用以加载恢复的数据"));
-        Logger::instance().info(QStringLiteral("从备份恢复成功: ") + niumaPath);
+    QProgressDialog progress(QStringLiteral("正在恢复备份，请稍候..."), QString(), 0, 0, this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setCancelButton(nullptr);
+    progress.show();
+    QApplication::processEvents();
+
+    const bool ok = MainWindowMaintenanceUseCase().restoreBackup(niumaPath);
+    progress.close();
+
+    if (ok) {
+        cachedWorkDirBytes_ = -1;
+        refreshAllViews();
+        refreshStatusBar();
         if (settingsView_) {
             settingsView_->refresh();
         }
+        ToastWidget::show(this, ToastWidget::Success, QStringLiteral("恢复成功，界面数据已自动刷新"));
+        Logger::instance().info(QStringLiteral("从备份恢复成功: ") + niumaPath);
     } else {
         ToastWidget::show(this, ToastWidget::Error, QStringLiteral("恢复失败，请检查备份文件"));
         Logger::instance().error(QStringLiteral("从备份恢复失败: ") + niumaPath);

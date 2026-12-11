@@ -16,6 +16,7 @@
  */
 #pragma once
 
+#include <QDate>
 #include <QSqlDatabase>
 #include <QList>
 #include <QPair>
@@ -33,14 +34,21 @@ public:
     // 按 task_id 查询（一个 task 对应一条 achievement）
     std::optional<Achievement> findByTaskId(int taskId, bool *ok = nullptr);
 
-    // 按年份查询（create_time 年份匹配）
+    // 按年份查询（排除回收站已删除任务；year<=0 返回全部）
     QList<Achievement> findByYear(int year);
 
-    // 查询全部
+    // 按日期范围查询（排除回收站已删除任务；日期无效时返回全部）
+    QList<Achievement> findByDateRange(const QDate &start, const QDate &end);
+
+    // 查询全部（排除回收站已删除任务）
     QList<Achievement> findAll();
 
-    // 按年份统计数量
+    // 查询成果存在的年份列表（排除回收站已删除任务）
+    QList<int> getDistinctYears();
+
+    // 按年份统计数量（排除回收站已删除任务）
     int countByYear(int year);
+    int countByDateRange(const QDate &start, const QDate &end);
 
     // 插入成果（返回新 ID，失败返回 -1）
     int insert(const Achievement &achievement);
@@ -59,16 +67,18 @@ public:
     // 统计
     // ============================================================================
 
-    // 按年份统计金额总和（返回分）
+    // 按年份/日期范围统计金额总和（返回分，排除回收站已删除任务）
     qint64 sumAmountByYear(int year);
+    qint64 sumAmountByDateRange(const QDate &start, const QDate &end);
 
-    // 按年份统计重点成果数量
+    // 按年份/日期范围统计重点成果数量（排除回收站已删除任务）
     int countKeyAchievementByYear(int year);
+    int countKeyAchievementByDateRange(const QDate &start, const QDate &end);
 
-    // 分类统计：JOIN task 表，返回 (category, count) 列表
+    // 分类统计：JOIN task 表，返回 (category, count) 列表（排除回收站已删除任务）
     QList<QPair<QString, int>> categoryCountByYear(int year);
 
-    // 来源统计：JOIN task 表，返回 (source, count) 列表
+    // 来源统计：JOIN task 表，返回 (source, count) 列表（排除回收站已删除任务）
     QList<QPair<QString, int>> sourceCountByYear(int year);
 
 private:

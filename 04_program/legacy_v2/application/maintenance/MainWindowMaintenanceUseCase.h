@@ -18,6 +18,8 @@ struct WorkDirChangeResult {
 class MainWindowMaintenanceUseCase {
 public:
     MainWindowStatus status() const;
+    MainWindowStatus statusFast() const;
+    static qint64 calculateWorkDirSize(const QString &workDir);
     bool clearFocusIfNewDay() const;
     WorkDirChangeResult changeWorkDir(const QString &rootPath) const;
     bool manualBackup() const;

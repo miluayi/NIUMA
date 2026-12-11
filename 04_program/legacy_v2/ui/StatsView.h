@@ -30,6 +30,7 @@ class QVBoxLayout;
 class QFrame;
 class TrendChart;
 class HeatmapWidget;
+class YearPicker;
 
 class StatsView : public QWidget {
     Q_OBJECT
@@ -41,10 +42,15 @@ public:
     void refresh();
 
 private slots:
+    void onStatsRangeChanged();
     void onHeatmapDimensionChanged();
     void onTrendYearChanged();
 
 private:
+    // ---- 任务统计时间筛选 ----
+    YearPicker *statsYearCombo_ = nullptr;
+    QComboBox *statsPeriodCombo_ = nullptr;
+
     // ---- 汇总统计 ----
     QLabel *statTotalLabel_;
     QLabel *statCompletedLabel_;

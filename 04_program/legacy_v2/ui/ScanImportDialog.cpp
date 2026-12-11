@@ -26,10 +26,6 @@
 #include "ColorPalette.h"
 #include "Spacing.h"
 #include "application/maintenance/ScanImportUseCase.h"
-#include "database/DatabaseManager.h"
-#include "database/TaskDao.h"
-#include "database/ReferenceMaterialDao.h"
-#include "service/ScanMatchService.h"
 #include "service/FileService.h"
 #include "service/TaskInfoFile.h"
 #include "service/ReferenceInfoFile.h"
@@ -486,9 +482,8 @@ void ScanImportDialog::onResolveClicked()
     }
     const ScanImportItem item = scanItems_.at(row);
     if (item.importType == QStringLiteral("参考资料")) {
-        ReferenceMaterialDao refDao(DatabaseManager::instance().database());
-        auto existing = item.existingId > 0 ? refDao.findById(item.existingId)
-            : std::optional<ReferenceMaterial>();
+        const ScanImportUseCase useCase;
+        auto existing = useCase.findExistingReference(item.existingId);
         bool hasPeer = false;
         for (const ScanImportItem &peer : scanItems_) {
             if (peer.importType == item.importType && peer.taskNo == item.taskNo
@@ -523,28 +518,49 @@ void ScanImportDialog::onResolveClicked()
         QDialog picker(this);
         picker.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
         picker.setModal(true);
-        picker.setMinimumSize(700, 450);
+        picker.setMinimumSize(700, 480);
         picker.installEventFilter(new RoundedCornerFilter(12, &picker));
         picker.setStyleSheet("QDialog { background: #FFFFFF; border: 1px solid #DCE3EF; "
-                             "border-radius: 12px; } QLabel { color: #0F172A; border: none; } "
-                             "QComboBox { padding: 8px; border: 1px solid #CBD5E1; border-radius: 6px; } "
+                             "border-radius: 12px; } QLabel { color: #111827; border: none; font-size: 13px; } "
+                             "QScrollArea { border: none; background: #FFFFFF; } "
+                             "QComboBox { color: #111827; background: #FFFFFF; padding: 7px 8px; "
+                             "border: 1px solid #CBD5E1; border-radius: 6px; min-height: 24px; } "
                              "QComboBox:disabled { color: #94A3B8; background: #F1F5F9; "
                              "border-color: #E2E8F0; } "
                              "QPushButton { background: #2463EB; color: #FFFFFF; "
-                             "border-radius: 8px; padding: 9px 18px; }");
+                             "border-radius: 8px; padding: 9px 18px; min-width: 90px; }");
         auto *layout = new QVBoxLayout(&picker);
         layout->setContentsMargins(24, 20, 24, 20);
-        auto *title = new QLabel(QStringLiteral("逐项选择资料字段"), &picker);
+        layout->setSpacing(16);
+        auto *header = new QFrame(&picker);
+        header->installEventFilter(new WindowDragger(&picker));
+        auto *headerLayout = new QHBoxLayout(header);
+        headerLayout->setContentsMargins(0, 0, 0, 0);
+        auto *title = new QLabel(QStringLiteral("逐项选择资料字段"), header);
         title->setFont(QFont(QStringLiteral("Segoe UI"), 18));
-        layout->addWidget(title);
+        auto *close = new QPushButton(QStringLiteral("✕"), header);
+        close->setFixedSize(32, 32);
+        close->setCursor(Qt::PointingHandCursor);
+        close->setStyleSheet("QPushButton { background: transparent; color: #94A3B8; border: none; min-width: 0; padding: 0; }"
+                             "QPushButton:hover { background: #F5F7FA; color: #111827; }");
+        headerLayout->addWidget(title);
+        headerLayout->addStretch();
+        headerLayout->addWidget(close);
+        connect(close, &QPushButton::clicked, &picker, &QDialog::reject);
+        layout->addWidget(header);
         auto *hint = new QLabel(QStringLiteral("只需选择内容不一致的字段；灰色字段已一致，无需修改。"), &picker);
+        hint->setStyleSheet("color: #475569; font-size: 13px; border: none;");
+        hint->setWordWrap(true);
         layout->addWidget(hint);
-        auto *form = new QFormLayout();
+        auto *scroll = new QScrollArea(&picker);
+        scroll->setWidgetResizable(true);
+        auto *content = new QWidget(scroll);
+        auto *form = new QFormLayout(content);
         QMap<QString, QComboBox *> combos;
         auto addField = [&](const QString &key, const QString &label,
                             const QString &oldValue, const QString &folderValue,
                             const QString &infoValue) {
-            auto *box = new QComboBox(&picker);
+            auto *box = new QComboBox(content);
             box->setObjectName(QStringLiteral("scanConflictField_") + key);
             const bool identityField = key == QStringLiteral("ref_no")
                 || key == QStringLiteral("name");
@@ -574,10 +590,16 @@ void ScanImportDialog::onResolveClicked()
         addField(QStringLiteral("description"), QStringLiteral("说明"),
             existing ? existing->description : QString(), QString(),
             info ? info->description : QString());
-        layout->addLayout(form);
+        scroll->setWidget(content);
+        layout->addWidget(scroll, 1);
         auto *buttons = new QHBoxLayout();
         auto *cancel = new QPushButton(QStringLiteral("取消"), &picker);
+        cancel->setCursor(Qt::PointingHandCursor);
+        cancel->setStyleSheet("QPushButton { background: #FFFFFF; color: #475569; border: 1px solid #CBD5E1; "
+                              "border-radius: 8px; padding: 9px 18px; min-width: 90px; }"
+                              "QPushButton:hover { background: #F5F7FA; }");
         auto *apply = new QPushButton(QStringLiteral("应用选择"), &picker);
+        apply->setCursor(Qt::PointingHandCursor);
         buttons->addStretch(); buttons->addWidget(cancel); buttons->addWidget(apply);
         layout->addLayout(buttons);
         connect(cancel, &QPushButton::clicked, &picker, &QDialog::reject);
@@ -586,18 +608,18 @@ void ScanImportDialog::onResolveClicked()
         QMap<QString, QString> choices;
         for (auto it = combos.cbegin(); it != combos.cend(); ++it)
             choices.insert(it.key(), it.value()->currentData().toString());
-        const TaskResult resolved = ScanMatchService().resolveReferenceConflict(item,
+        const TaskResult resolved = useCase.resolveReferenceConflict(item,
             action == 2, choices);
         if (!resolved.ok) {
             StyledMessageBox::warning(this, QStringLiteral("解决失败"), resolved.error);
             return;
         }
         emit importCompleted(1, 0, 0);
-        populateTable(ScanImportUseCase().scan().items);
+        populateTable(useCase.scan().items);
         return;
     }
-    TaskDao dao(DatabaseManager::instance().database());
-    auto existing = item.existingId > 0 ? dao.findById(item.existingId) : std::optional<Task>();
+    const ScanImportUseCase useCase;
+    auto existing = useCase.findExistingTask(item.existingId);
     const bool sameFolder = existing && QDir::cleanPath(existing->folderPath)
         == QDir::cleanPath(item.folderPath);
     bool hasPeer = false;
@@ -739,13 +761,13 @@ void ScanImportDialog::onResolveClicked()
     QMap<QString, QString> choices;
     for (auto it = combos.cbegin(); it != combos.cend(); ++it)
         choices.insert(it.key(), it.value()->currentData().toString());
-    const TaskResult result = ScanMatchService().resolveConflict(item, action == 2, choices);
+    const TaskResult result = useCase.resolveTaskConflict(item, action == 2, choices);
     if (!result.ok) {
         StyledMessageBox::warning(this, QStringLiteral("解决失败"), result.error);
         return;
     }
     emit importCompleted(1, 0, 0);
-    populateTable(ScanImportUseCase().scan().items);
+    populateTable(useCase.scan().items);
 }
 
 void ScanImportDialog::onCancelClicked()

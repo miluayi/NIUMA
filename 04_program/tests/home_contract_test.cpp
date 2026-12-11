@@ -133,19 +133,20 @@ int main(int argc, char *argv[])
     const QImage categoryImage = homeCategory->grab().toImage();
     int backgroundPixels = 0;
     int textPixels = 0;
-    const QColor badgeText = QColor(QStringLiteral("#000000"));
+    const QColor badgeBg = TaskItemDelegate::categoryBgColor(QStringLiteral("查"));
+    const QColor badgeText = TaskItemDelegate::categoryTextColor(QStringLiteral("查"));
     for (int y = 0; y < categoryImage.height(); ++y) {
         for (int x = 0; x < categoryImage.width(); ++x) {
             const QColor pixel = categoryImage.pixelColor(x, y);
-            if (pixel == QColor(QStringLiteral("#DCDCAA"))) ++backgroundPixels;
-            if (pixel.red() <= badgeText.red() + 8
-                && pixel.green() <= badgeText.green() + 8
-                && pixel.blue() <= badgeText.blue() + 8) ++textPixels;
+            if (pixel == badgeBg) ++backgroundPixels;
+            if (qAbs(pixel.red() - badgeText.red()) <= 24
+                && qAbs(pixel.green() - badgeText.green()) <= 24
+                && qAbs(pixel.blue() - badgeText.blue()) <= 24) ++textPixels;
         }
     }
     if (backgroundPixels < 50 || textPixels < 2) return 16;
     const auto *keyTaskTitle = rows.last()->findChild<QLabel *>(QStringLiteral("appUiTaskTitle"));
-    if (!keyTaskTitle || !keyTaskTitle->text().contains(QStringLiteral("#FF0000"))) return 17;
+    if (!keyTaskTitle || !keyTaskTitle->text().contains(QStringLiteral("#DC2626"))) return 17;
     if (!home->findChild<QFrame *>(QStringLiteral("appUiColumnHeader"))
         || home->findChild<QWidget *>(QStringLiteral("InProgressList"))->height() != 480) return 11;
     const auto *columnHeader = home->findChild<QFrame *>(QStringLiteral("appUiColumnHeader"));
@@ -175,7 +176,7 @@ int main(int argc, char *argv[])
     if (qAbs(tagHeaderCenter - tagCellCenter) > 1
         || qAbs(sourceHeaderCenter - sourceCellCenter) > 1
         || qAbs(deadlineHeaderCenter - deadlineCellCenter) > 1
-        || !deadlineCell->styleSheet().contains(QStringLiteral("#FF0000"))) return 26;
+        || !deadlineCell->styleSheet().contains(QStringLiteral("#DC2626"))) return 26;
     bool foundThreeDayWarning = false;
     for (QLabel *label : rows.at(2)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) {
         if (label->text().startsWith(QStringLiteral("截止 "))
@@ -185,7 +186,7 @@ int main(int argc, char *argv[])
     AppTheme::apply(app, *home);
     app.processEvents();
     if (deadlineCell->styleSheet().contains(QStringLiteral("color:#000000"))
-        || !deadlineCell->styleSheet().contains(QStringLiteral("#FF0000"))
+        || !deadlineCell->styleSheet().contains(QStringLiteral("#DC2626"))
         || !deadlineCell->styleSheet().contains(QStringLiteral("background:transparent"))) return 28;
     rows.first()->setAttribute(Qt::WA_UnderMouse, true);
     QEvent enter(QEvent::Enter);

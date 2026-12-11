@@ -9,7 +9,10 @@
 #include "TaskListView.h"
 #include "widgets/RoundedCardBorder.h"
 #include "widgets/ListFilterControls.h"
+#include "widgets/SearchStatusBanner.h"
 #include "widgets/YearPicker.h"
+#include <QResizeEvent>
+#include <QShowEvent>
 
 #include <QComboBox>
 #include <QDateEdit>
@@ -90,7 +93,7 @@ void TaskListView::setupUI()
     QLabel *titleLabel = new QLabel(QStringLiteral("\u4EFB\u52A1\u7BA1\u7406"), this);  // 任务管理
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     titleLayout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(
@@ -100,7 +103,7 @@ void TaskListView::setupUI()
         this);  // 管理日常任务，支持按分类、来源、状态、办理人等维度筛选
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel->setFont(subtitleFont);
-    subtitleLabel->setStyleSheet("color:#0F172A;");
+    subtitleLabel->setStyleSheet("color:#475569;");
     titleLayout->addWidget(subtitleLabel);
 
     headerLayout->addLayout(titleLayout);
@@ -173,6 +176,12 @@ void TaskListView::setupFilterBar()
         "  padding:7px 11px;"
         "}"
     );
+    SearchEditClearHelper::install(
+        searchEdit_,
+        QStringLiteral("taskSearchClearAction"),
+        [this]() { onClearSearch(); },
+        [this]() { return !filter_.keyword.isEmpty(); });
+    connect(searchEdit_, &QLineEdit::returnPressed, this, &TaskListView::onSearchClicked);
     row1->addWidget(searchEdit_, 4);
 
     // 分类下拉（固定宽度）
@@ -357,8 +366,14 @@ void TaskListView::setupTable()
     );
 
     QVBoxLayout *cardLayout = new QVBoxLayout(cardFrame);
-    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setContentsMargins(1, 1, 1, 1);
     cardLayout->setSpacing(0);
+
+    // 搜索态顶部提示条
+    searchBanner_ = new SearchStatusBanner(cardFrame);
+    connect(searchBanner_->exitButton(), &QPushButton::clicked,
+            this, &TaskListView::onClearSearch);
+    cardLayout->addWidget(searchBanner_);
 
     // QTableView
     tableStateStack_ = new QStackedWidget(cardFrame);
@@ -419,6 +434,11 @@ void TaskListView::setupTable()
     header->setHighlightSections(false);  // 点击表头不高亮
     header->setDefaultAlignment(Qt::AlignCenter);  // 标题居中对齐
     header->setMinimumSectionSize(48);  // 允许分类列和天数列按内容收窄
+    connect(header, &QHeaderView::sectionResized, this, [this](int logicalIndex, int, int) {
+        if (!adjustingColumns_ && logicalIndex == TaskTableModel::ColTitle) {
+            userResizedTitle_ = true;
+        }
+    });
 
     // 隐藏行号
     tableView_->verticalHeader()->setVisible(false);
@@ -439,9 +459,27 @@ void TaskListView::setupTable()
     emptyStateLabel_->setObjectName("taskListEmptyState");
     emptyStateLabel_->setAlignment(Qt::AlignCenter);
     emptyStateLabel_->setStyleSheet("color:#64748B; font-size:14px;");
+    emptyStateLabel_->installEventFilter(this);
+
+    emptyClearBtn_ = new QPushButton(QStringLiteral("清除搜索词，返回全部结果"), emptyStateLabel_);
+    emptyClearBtn_->setObjectName("taskEmptyClearBtn");
+    emptyClearBtn_->setCursor(Qt::PointingHandCursor);
+    emptyClearBtn_->setStyleSheet(
+        "QPushButton {"
+        "  background:#EFF6FF;"
+        "  color:#2463EB;"
+        "  border:1px solid #BFDBFE;"
+        "  border-radius:8px;"
+        "  padding:6px 14px;"
+        "  font-size:13px;"
+        "}"
+        "QPushButton:hover { background:#DBEAFE; }");
+    emptyClearBtn_->hide();
+    connect(emptyClearBtn_, &QPushButton::clicked, this, &TaskListView::onClearSearch);
+
     tableStateStack_->addWidget(tableView_);
     tableStateStack_->addWidget(emptyStateLabel_);
-    cardLayout->addWidget(tableStateStack_);
+    cardLayout->addWidget(tableStateStack_, 1);
 
     // 分页控件
     pagination_ = new PaginationWidget(cardFrame);
@@ -464,10 +502,9 @@ void TaskListView::setupPagination()
 
 void TaskListView::setColumnWidths()
 {
-    // 默认列宽（10 列）；窄窗口保留横向滚动。
-    // 设置最小列宽确保标题完整显示
+    adjustingColumns_ = true;
     tableView_->setColumnWidth(TaskTableModel::ColTaskNo, 130);    // 编号
-    tableView_->setColumnWidth(TaskTableModel::ColTitle, 240);     // 任务名称（可截断）
+    tableView_->setColumnWidth(TaskTableModel::ColTitle, 240);     // 任务名称（宽屏自动伸展）
     tableView_->setColumnWidth(TaskTableModel::ColCategory, 48);   // 分类
     tableView_->setColumnWidth(TaskTableModel::ColSource, 110);    // 来源
     tableView_->setColumnWidth(TaskTableModel::ColTag, 100);       // 标签
@@ -476,8 +513,47 @@ void TaskListView::setColumnWidths()
     tableView_->setColumnWidth(TaskTableModel::ColDeadline, 110);  // 截止
     tableView_->setColumnWidth(TaskTableModel::ColFinishTime, 110); // 完成日期
     tableView_->setColumnWidth(TaskTableModel::ColDays, 56);       // 天数
+    adjustingColumns_ = false;
+    stretchTitleColumn();
+}
 
-    // Interactive mode keeps Excel-style double-click auto sizing available.
+void TaskListView::stretchTitleColumn()
+{
+    if (!tableView_ || userResizedTitle_) return;
+    const int viewportWidth = tableView_->viewport()->width();
+    if (viewportWidth <= 0) return;
+    int otherWidth = 0;
+    const int columnCount = model_ ? model_->columnCount() : 10;
+    for (int col = 0; col < columnCount; ++col) {
+        if (col != TaskTableModel::ColTitle) otherWidth += tableView_->columnWidth(col);
+    }
+    const int targetWidth = qMax(240, viewportWidth - otherWidth);
+    if (tableView_->columnWidth(TaskTableModel::ColTitle) != targetWidth) {
+        adjustingColumns_ = true;
+        tableView_->setColumnWidth(TaskTableModel::ColTitle, targetWidth);
+        adjustingColumns_ = false;
+    }
+}
+
+void TaskListView::positionEmptyClearButton()
+{
+    if (!emptyStateLabel_ || !emptyClearBtn_) return;
+    emptyClearBtn_->adjustSize();
+    const int x = (emptyStateLabel_->width() - emptyClearBtn_->width()) / 2;
+    const int y = emptyStateLabel_->height() / 2 + 24;
+    emptyClearBtn_->move(qMax(0, x), qMax(0, y));
+}
+
+void TaskListView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    stretchTitleColumn();
+}
+
+void TaskListView::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    stretchTitleColumn();
 }
 
 // ============================================================================
@@ -547,13 +623,24 @@ void TaskListView::applyListData(const TaskListData &data)
 {
     model_->setTasks(data.tasks);
 
+    if (searchBanner_) {
+        searchBanner_->updateState(filter_.keyword, data.total);
+    }
+    SearchEditClearHelper::refreshVisibility(searchEdit_);
+
     if (data.total == 0) {
         emptyStateLabel_->setText(filter_.isEmpty()
             ? QStringLiteral("暂无任务")
             : QStringLiteral("没有符合当前筛选条件的任务"));
+        if (emptyClearBtn_) {
+            emptyClearBtn_->setVisible(!filter_.keyword.isEmpty());
+            positionEmptyClearButton();
+        }
         tableStateStack_->setCurrentWidget(emptyStateLabel_);
     } else {
+        if (emptyClearBtn_) emptyClearBtn_->hide();
         tableStateStack_->setCurrentWidget(tableView_);
+        stretchTitleColumn();
     }
 
     pagination_->setTotal(data.total);
@@ -618,10 +705,33 @@ void TaskListView::onSearchClicked()
     onFilterChanged();
 }
 
-void TaskListView::searchFor(const QString &keyword)
+void TaskListView::searchFor(const QString &keyword, bool allYears)
 {
+    if (allYears && yearCombo_) {
+        const int allIdx = yearCombo_->findData(0);
+        if (allIdx >= 0 && yearCombo_->currentIndex() != allIdx) {
+            const QSignalBlocker blocker(yearCombo_);
+            yearCombo_->setCurrentIndex(allIdx);
+            ListFilterControls::syncYearRange(yearCombo_, startDateEdit_, endDateEdit_);
+            dateRangeEdited_ = false;
+        }
+    }
     searchEdit_->setText(keyword);
     onSearchClicked();
+}
+
+void TaskListView::onClearSearch()
+{
+    if (searchEdit_ && !searchEdit_->text().isEmpty()) {
+        searchEdit_->clear();
+    }
+    if (!filter_.keyword.isEmpty()) {
+        filter_.keyword.clear();
+        filter_.page = 1;
+        applyFilterToModel();
+    } else {
+        SearchEditClearHelper::refreshVisibility(searchEdit_);
+    }
 }
 
 void TaskListView::onResetClicked()
@@ -733,6 +843,12 @@ void TaskListView::onYearChanged()
 
 bool TaskListView::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == emptyStateLabel_ && event->type() == QEvent::Resize) {
+        positionEmptyClearButton();
+    }
+    if (watched == tableView_->viewport() && event->type() == QEvent::Resize) {
+        stretchTitleColumn();
+    }
     if (watched == tableView_->viewport() && event->type() == QEvent::Wheel) {
         auto *wheel = static_cast<QWheelEvent *>(event);
         QScrollBar *vertical = tableView_->verticalScrollBar();

@@ -9,6 +9,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QComboBox>
 #include <QPushButton>
 #include <QRadioButton>
@@ -78,7 +79,8 @@ int main(int argc, char *argv[])
     qputenv("NIUMA_DATA_DIR", QDir(root).filePath("Data").toUtf8());
     if (!QDir().mkpath(root) || !DatabaseManager::instance().initialize(PathUtil::databasePath())) return 2;
     QSqlQuery query(DatabaseManager::instance().database());
-    if (!query.exec("DELETE FROM task")) return 3;
+    if (!query.exec("DELETE FROM task")
+        || !query.exec("DELETE FROM settings WHERE key = 'work_dir'")) return 3;
 
     TaskCreateDialog create;
     create.show();
@@ -247,7 +249,8 @@ int main(int argc, char *argv[])
     if (!QMetaObject::invokeMethod(&detail, "refreshData", Qt::DirectConnection)) return 32;
     if (!detailStatus->styleSheet().contains(QStringLiteral("#DDF8E7"))) return 32;
     if (!service.cancelComplete(taskId).ok
-        || service.getTaskById(taskId)->status != QStringLiteral("进行中")) return 22;
+        || service.getTaskById(taskId)->status != QStringLiteral("进行中")
+        || service.getTaskById(taskId)->processingDays != 0) return 22;
     if (!service.deleteTask(taskId).ok
         || service.getTaskById(taskId)->status != QStringLiteral("已删除")) return 23;
     if (!service.restoreTask(taskId).ok
@@ -258,6 +261,31 @@ int main(int argc, char *argv[])
     if (!verifyPastedAttachment(attachmentFile.fileName(), true,
             QDir(root).filePath("task-create-structured-attachment.png"))) return 43;
     if (!verifyPastedAttachment(attachmentFile.fileName(), false)) return 44;
+
+    // V3.2.7: 验证详情页递归展示 01_原始资料 子目录附件 + 已完成任务修改承办人保持已完成状态
+    {
+        QSqlQuery findStructured(DatabaseManager::instance().database());
+        if (!findStructured.exec("SELECT id FROM task WHERE title='子目录附件' ORDER BY id DESC LIMIT 1")
+            || !findStructured.next()) return 45;
+        const int structuredId = findStructured.value(0).toInt();
+        TaskDetailView structuredDetail(structuredId);
+        structuredDetail.show();
+        app.processEvents();
+        auto *attachList = structuredDetail.findChild<QListWidget *>(QStringLiteral("detailAttachmentList"));
+        if (!attachList || attachList->count() != 1
+            || !attachList->item(0)->text().contains(QStringLiteral("01_原始资料"))
+            || !attachList->item(0)->text().contains(QStringLiteral("red-remove-fixture.txt"))) return 46;
+        structuredDetail.close();
+
+        if (!service.completeTask(structuredId).ok) return 47;
+        auto completedCopy = service.getTaskById(structuredId);
+        if (!completedCopy || completedCopy->status != QStringLiteral("已完成")) return 48;
+        completedCopy->handler = QStringLiteral("协办同事");
+        const auto editCompletedRes = service.updateTask(*completedCopy);
+        const auto afterEdit = service.getTaskById(structuredId);
+        if (!editCompletedRes.ok || !afterEdit || afterEdit->status != QStringLiteral("已完成")
+            || afterEdit->handler != QStringLiteral("协办同事")) return 49;
+    }
 
     DatabaseManager::instance().close();
     return 0;

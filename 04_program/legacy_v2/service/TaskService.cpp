@@ -126,8 +126,10 @@ TaskResult TaskService::updateTask(const Task &task)
     newTask.folderPath = oldTask->folderPath;
     newTask.folderName = oldTask->folderName;
     FileService files;
-    // 办理人变更可能需要在两个工作区之间移动目录。
-    if ((oldTask->handler == QStringLiteral("本人")) != (newTask.handler == QStringLiteral("本人"))) {
+    // 仅对未完成/未删除任务执行办理人跨区移目录；已完成归档任务仅更新办理人字段与元数据。
+    if (oldTask->isCompleted() || oldTask->isDeleted()) {
+        newTask.status = oldTask->status;
+    } else if ((oldTask->handler == QStringLiteral("本人")) != (newTask.handler == QStringLiteral("本人"))) {
         const bool toSelf = newTask.handler == QStringLiteral("本人");
         newTask.status = toSelf ? QStringLiteral("进行中") : QStringLiteral("他人办理");
         if (!newTask.folderPath.isEmpty()
@@ -219,9 +221,10 @@ TaskResult TaskService::cancelComplete(int taskId)
         return {false, QStringLiteral("任务状态不是已完成，无法取消完成"), 0};
     }
 
-    // 恢复进行中，清空 finish_time
+    // 恢复进行中，清空 finish_time 与 processing_days
     task.status = QStringLiteral("进行中");
     task.finishTime = QDateTime();
+    task.processingDays = 0;
 
     if (!moveAndUpdate(task, *opt, taskDao)) {
         Logger::instance().error(QStringLiteral("TaskService::cancelComplete 更新失败: id=%1").arg(taskId));

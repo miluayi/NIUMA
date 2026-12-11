@@ -257,7 +257,7 @@ int main(int argc, char *argv[])
     auto *saveShortcut = dialog.findChild<QShortcut *>(QStringLiteral("shortcutSaveAchievement"));
     if (!content || !amount || !description || !annual || !key || dialog.minimumWidth() != 560
         || !saveShortcut || saveShortcut->key() != QKeySequence::Save
-        || description->height() != 72) return 7;
+        || description->height() != 72 || !annual->isChecked()) return 7;
     content->setText(QStringLiteral("S08 成果内容"));
     dialog.findChild<QLineEdit *>("achievementWorkObjectEdit")->setText(QStringLiteral("S08 办理对象"));
     description->setPlainText(QStringLiteral("第一行说明\n第二行说明"));
@@ -315,8 +315,8 @@ int main(int argc, char *argv[])
     if (!table || !total || !amountStat || !keyStat || table->model()->rowCount() != 2
         || total->text() != QStringLiteral("2") || amountStat->text() != QStringLiteral("¥21.84")
         || keyStat->text() != QStringLiteral("1")) return 14;
-    if (table->model()->index(0, 1).data(Qt::TextAlignmentRole).toInt() != Qt::AlignCenter
-        || table->model()->index(0, 2).data(Qt::TextAlignmentRole).toInt() != Qt::AlignCenter) return 26;
+    if (table->model()->index(0, 1).data(Qt::TextAlignmentRole).toInt() != (Qt::AlignLeft | Qt::AlignVCenter)
+        || table->model()->index(0, 2).data(Qt::TextAlignmentRole).toInt() != (Qt::AlignLeft | Qt::AlignVCenter)) return 26;
     for (int row = 0; row < 2; ++row) {
         const bool direct = table->model()->index(row, 1).data().toString() == directAchievement->workContent;
         if (!centeredTags(table, row, direct ? 1 : 2)) return 46;
@@ -333,7 +333,11 @@ int main(int argc, char *argv[])
     QFile output(outputPath);
     if (!output.open(QIODevice::ReadOnly)) return 16;
     const QByteArray document = output.readAll();
-    if (!document.contains("S08") || !document.contains("\xE6\x88\x90\xE6\x9E\x9C")) return 17;
+    if (!document.contains("S08") || !document.contains("\xE6\x88\x90\xE6\x9E\x9C")
+        || !document.contains("\xE5\xB7\xA5\xE4\xBD\x9C\xE5\x88\x86\xE7\xB1\xBB\xE7\xBB\x9F\xE8\xAE\xA1")
+        || !document.contains("\xE5\xB7\xA5\xE4\xBD\x9C\xE6\x9D\xA5\xE6\xBA\x90\xE7\xBB\x9F\xE8\xAE\xA1")
+        || !document.contains("\xE9\x87\x8D\xE7\x82\xB9\xE5\xB7\xA5\xE4\xBD\x9C\xE6\x88\x90\xE6\x95\x88\xE6\x91\x98\xE8\xA6\x81")
+        || !document.contains("\xE7\xAC\xAC\xE4\xB8\x80\xE8\xA1\x8C\xE8\xAF\xB4\xE6\x98\x8E")) return 17;
     WordExport::ExportResult failed = AchievementUseCase().exportAnnualReport(
         QDate::currentDate().year(), QDir(root).filePath("missing-parent/S08-summary.doc"));
     if (failed.success) return 18;
@@ -423,6 +427,52 @@ int main(int argc, char *argv[])
     if (!supplemented || !supplemented->isKeyAchievement || !QFile::exists(supplementCapture)
         || supplement->text() != QStringLiteral("修改成果") || !otherRemove->isVisible()) return 41;
     if (!verifyAchievementRecovery(*unchangedTask, fileService.getWorkDir())) return 51;
+
+    // V3.2.7: 验证已删除任务的成果被自动排除 + 季度报表与 ExportConfig 开关生效
+    {
+        TaskResult ghostTask = createTask(QStringLiteral("S08 已删孤儿任务"));
+        if (!ghostTask.ok || !taskService.completeTask(ghostTask.taskId).ok) return 52;
+        Achievement ghostAch;
+        ghostAch.taskId = ghostTask.taskId;
+        ghostAch.workContent = QStringLiteral("已删任务孤儿成果");
+        ghostAch.resultCount = 1;
+        ghostAch.resultAmount = 50000;
+        ghostAch.isAnnual = true;
+        ghostAch.isKeyAchievement = true;
+        ghostAch.createTime = QDateTime::currentDateTime();
+        if (achievementDao.insert(ghostAch) <= 0) return 53;
+
+        const int currentYear = QDate::currentDate().year();
+        const int countBeforeDelete = achievementDao.countByYear(currentYear);
+        const qint64 amountBeforeDelete = achievementDao.sumAmountByYear(currentYear);
+        if (!taskService.deleteTask(ghostTask.taskId).ok) return 54;
+        if (achievementDao.countByYear(currentYear) != countBeforeDelete - 1
+            || achievementDao.sumAmountByYear(currentYear) != amountBeforeDelete - 50000) return 55;
+
+        ExportConfig minimalConfig;
+        minimalConfig.reportTitle = QStringLiteral("S08 极简季度总结");
+        minimalConfig.includeCategoryStats = false;
+        minimalConfig.includeSourceStats = false;
+        minimalConfig.includeKeyAchievements = false;
+        if (!SettingsDao(DatabaseManager::instance().database()).setValue("export_config", minimalConfig.toJson())) return 56;
+
+        const int currentMonth = QDate::currentDate().month();
+        const WordExport::ReportPeriod quarter = currentMonth <= 3 ? WordExport::ReportPeriod::Q1
+            : (currentMonth <= 6 ? WordExport::ReportPeriod::Q2
+               : (currentMonth <= 9 ? WordExport::ReportPeriod::Q3 : WordExport::ReportPeriod::Q4));
+        const QString qPath = QDir(root).filePath(QStringLiteral("S08-quarter.doc"));
+        const WordExport::ExportResult qRes = AchievementUseCase().exportReport(currentYear, quarter, qPath);
+        if (!qRes.success || !QFile::exists(qPath)) return 57;
+        QFile qFile(qPath);
+        if (!qFile.open(QIODevice::ReadOnly)) return 58;
+        const QByteArray qDoc = qFile.readAll();
+        if (qDoc.contains("\xE5\xB7\xB2\xE5\x88\xA0\xE4\xBB\xBB\xE5\x8A\xA1\xE5\xAD\xA4\xE5\x84\xBF\xE6\x88\x90\xE6\x9E\x9C")
+            || qDoc.contains("\xE5\xB7\xA5\xE4\xBD\x9C\xE5\x88\x86\xE7\xB1\xBB\xE7\xBB\x9F\xE8\xAE\xA1")
+            || qDoc.contains("\xE5\xB7\xA5\xE4\xBD\x9C\xE6\x9D\xA5\xE6\xBA\x90\xE7\xBB\x9F\xE8\xAE\xA1")
+            || qDoc.contains("\xE9\x87\x8D\xE7\x82\xB9\xE5\xB7\xA5\xE4\xBD\x9C\xE6\x88\x90\xE6\x95\x88\xE6\x91\x98\xE8\xA6\x81")) {
+            return 59;
+        }
+    }
 
     DatabaseManager::instance().close();
     return 0;

@@ -62,7 +62,7 @@ private:
     QSpinBox *periodValueSpin_;
     QComboBox *sourceCombo_;
     QComboBox *tagCombo_;
-    QLineEdit *handlerEdit_;
+    QComboBox *handlerCombo_;
     QTimeEdit *reminderTimeEdit_;
     QCheckBox *enabledCheck_;
     QPushButton *saveBtn_;
@@ -78,6 +78,7 @@ private:
     void setupUI();
     void loadSources();
     void loadTags();
+    void loadHandlers();
     void loadTemplateData();
     bool validateForm();
     void accept() override;

@@ -73,14 +73,36 @@ std::optional<Achievement> AchievementDao::findByTaskId(int taskId, bool *ok)
 
 QList<Achievement> AchievementDao::findByYear(int year)
 {
+    if (year <= 0) {
+        return findAll();
+    }
+    return findByDateRange(QDate(year, 1, 1), QDate(year, 12, 31));
+}
+
+QList<Achievement> AchievementDao::findByDateRange(const QDate &start, const QDate &end)
+{
     QList<Achievement> result;
     QSqlQuery query(db_);
-    // create_time 格式 "yyyy-MM-dd HH:mm:ss"，SUBSTR 取前 4 位为年份
-    query.prepare("SELECT * FROM achievement WHERE SUBSTR(create_time, 1, 4) = ? "
-                  "ORDER BY create_time DESC");
-    query.addBindValue(QString::number(year));
+    if (start.isValid() && end.isValid()) {
+        query.prepare(
+            "SELECT a.* FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ? "
+            "AND SUBSTR(a.create_time, 1, 10) >= ? AND SUBSTR(a.create_time, 1, 10) <= ? "
+            "ORDER BY a.create_time DESC");
+        query.addBindValue(QStringLiteral("已删除"));
+        query.addBindValue(start.toString(QStringLiteral("yyyy-MM-dd")));
+        query.addBindValue(end.toString(QStringLiteral("yyyy-MM-dd")));
+    } else {
+        query.prepare(
+            "SELECT a.* FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ? "
+            "ORDER BY a.create_time DESC");
+        query.addBindValue(QStringLiteral("已删除"));
+    }
     if (!query.exec()) {
-        Logger::instance().error(QStringLiteral("AchievementDao::findByYear 失败: %1").arg(query.lastError().text()));
+        Logger::instance().error(QStringLiteral("AchievementDao::findByDateRange 失败: %1").arg(query.lastError().text()));
         return result;
     }
     while (query.next()) {
@@ -91,26 +113,60 @@ QList<Achievement> AchievementDao::findByYear(int year)
 
 QList<Achievement> AchievementDao::findAll()
 {
-    QList<Achievement> result;
+    return findByDateRange(QDate(), QDate());
+}
+
+QList<int> AchievementDao::getDistinctYears()
+{
+    QList<int> result;
     QSqlQuery query(db_);
-    query.prepare("SELECT * FROM achievement ORDER BY create_time DESC");
+    query.prepare(
+        "SELECT DISTINCT CAST(SUBSTR(a.create_time, 1, 4) AS INTEGER) AS y "
+        "FROM achievement a "
+        "JOIN task t ON a.task_id = t.id "
+        "WHERE t.status != ? "
+        "ORDER BY y DESC");
+    query.addBindValue(QStringLiteral("已删除"));
     if (!query.exec()) {
-        Logger::instance().error(QStringLiteral("AchievementDao::findAll 失败: %1").arg(query.lastError().text()));
+        Logger::instance().error(QStringLiteral("AchievementDao::getDistinctYears 失败: %1").arg(query.lastError().text()));
         return result;
     }
     while (query.next()) {
-        result.append(achievementFromQuery(query));
+        const int year = query.value(0).toInt();
+        if (year > 0) result.append(year);
     }
     return result;
 }
 
 int AchievementDao::countByYear(int year)
 {
+    if (year <= 0) {
+        return countByDateRange(QDate(), QDate());
+    }
+    return countByDateRange(QDate(year, 1, 1), QDate(year, 12, 31));
+}
+
+int AchievementDao::countByDateRange(const QDate &start, const QDate &end)
+{
     QSqlQuery query(db_);
-    query.prepare("SELECT COUNT(*) FROM achievement WHERE SUBSTR(create_time, 1, 4) = ?");
-    query.addBindValue(QString::number(year));
+    if (start.isValid() && end.isValid()) {
+        query.prepare(
+            "SELECT COUNT(*) FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ? "
+            "AND SUBSTR(a.create_time, 1, 10) >= ? AND SUBSTR(a.create_time, 1, 10) <= ?");
+        query.addBindValue(QStringLiteral("已删除"));
+        query.addBindValue(start.toString(QStringLiteral("yyyy-MM-dd")));
+        query.addBindValue(end.toString(QStringLiteral("yyyy-MM-dd")));
+    } else {
+        query.prepare(
+            "SELECT COUNT(*) FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ?");
+        query.addBindValue(QStringLiteral("已删除"));
+    }
     if (!query.exec()) {
-        Logger::instance().error(QStringLiteral("AchievementDao::countByYear 失败: %1").arg(query.lastError().text()));
+        Logger::instance().error(QStringLiteral("AchievementDao::countByDateRange 失败: %1").arg(query.lastError().text()));
         return 0;
     }
     if (query.next()) {
@@ -226,12 +282,33 @@ bool AchievementDao::deleteById(int id)
 
 qint64 AchievementDao::sumAmountByYear(int year)
 {
+    if (year <= 0) {
+        return sumAmountByDateRange(QDate(), QDate());
+    }
+    return sumAmountByDateRange(QDate(year, 1, 1), QDate(year, 12, 31));
+}
+
+qint64 AchievementDao::sumAmountByDateRange(const QDate &start, const QDate &end)
+{
     QSqlQuery query(db_);
-    query.prepare("SELECT COALESCE(SUM(result_amount), 0) FROM achievement "
-                  "WHERE SUBSTR(create_time, 1, 4) = ?");
-    query.addBindValue(QString::number(year));
+    if (start.isValid() && end.isValid()) {
+        query.prepare(
+            "SELECT COALESCE(SUM(a.result_amount), 0) FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ? "
+            "AND SUBSTR(a.create_time, 1, 10) >= ? AND SUBSTR(a.create_time, 1, 10) <= ?");
+        query.addBindValue(QStringLiteral("已删除"));
+        query.addBindValue(start.toString(QStringLiteral("yyyy-MM-dd")));
+        query.addBindValue(end.toString(QStringLiteral("yyyy-MM-dd")));
+    } else {
+        query.prepare(
+            "SELECT COALESCE(SUM(a.result_amount), 0) FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ?");
+        query.addBindValue(QStringLiteral("已删除"));
+    }
     if (!query.exec()) {
-        Logger::instance().error(QStringLiteral("AchievementDao::sumAmountByYear 失败: %1").arg(query.lastError().text()));
+        Logger::instance().error(QStringLiteral("AchievementDao::sumAmountByDateRange 失败: %1").arg(query.lastError().text()));
         return 0;
     }
     if (query.next()) {
@@ -242,12 +319,33 @@ qint64 AchievementDao::sumAmountByYear(int year)
 
 int AchievementDao::countKeyAchievementByYear(int year)
 {
+    if (year <= 0) {
+        return countKeyAchievementByDateRange(QDate(), QDate());
+    }
+    return countKeyAchievementByDateRange(QDate(year, 1, 1), QDate(year, 12, 31));
+}
+
+int AchievementDao::countKeyAchievementByDateRange(const QDate &start, const QDate &end)
+{
     QSqlQuery query(db_);
-    query.prepare("SELECT COUNT(*) FROM achievement "
-                  "WHERE SUBSTR(create_time, 1, 4) = ? AND is_key_achievement = 1");
-    query.addBindValue(QString::number(year));
+    if (start.isValid() && end.isValid()) {
+        query.prepare(
+            "SELECT COUNT(*) FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ? AND a.is_key_achievement = 1 "
+            "AND SUBSTR(a.create_time, 1, 10) >= ? AND SUBSTR(a.create_time, 1, 10) <= ?");
+        query.addBindValue(QStringLiteral("已删除"));
+        query.addBindValue(start.toString(QStringLiteral("yyyy-MM-dd")));
+        query.addBindValue(end.toString(QStringLiteral("yyyy-MM-dd")));
+    } else {
+        query.prepare(
+            "SELECT COUNT(*) FROM achievement a "
+            "JOIN task t ON a.task_id = t.id "
+            "WHERE t.status != ? AND a.is_key_achievement = 1");
+        query.addBindValue(QStringLiteral("已删除"));
+    }
     if (!query.exec()) {
-        Logger::instance().error(QStringLiteral("AchievementDao::countKeyAchievementByYear 失败: %1").arg(query.lastError().text()));
+        Logger::instance().error(QStringLiteral("AchievementDao::countKeyAchievementByDateRange 失败: %1").arg(query.lastError().text()));
         return 0;
     }
     if (query.next()) {
@@ -260,14 +358,15 @@ QList<QPair<QString, int>> AchievementDao::categoryCountByYear(int year)
 {
     QList<QPair<QString, int>> result;
     QSqlQuery query(db_);
-    // JOIN task 表获取 category 字段，按分类分组计数
+    // JOIN task 表获取 category 字段，按分类分组计数（排除已删除）
     query.prepare(
         "SELECT t.category, COUNT(*) AS cnt "
         "FROM achievement a "
         "JOIN task t ON a.task_id = t.id "
-        "WHERE SUBSTR(a.create_time, 1, 4) = ? "
+        "WHERE t.status != ? AND SUBSTR(a.create_time, 1, 4) = ? "
         "GROUP BY t.category "
         "ORDER BY cnt DESC");
+    query.addBindValue(QStringLiteral("已删除"));
     query.addBindValue(QString::number(year));
     if (!query.exec()) {
         Logger::instance().error(QStringLiteral("AchievementDao::categoryCountByYear 失败: %1").arg(query.lastError().text()));
@@ -285,14 +384,15 @@ QList<QPair<QString, int>> AchievementDao::sourceCountByYear(int year)
 {
     QList<QPair<QString, int>> result;
     QSqlQuery query(db_);
-    // JOIN task 表获取 source 字段，按来源分组计数
+    // JOIN task 表获取 source 字段，按来源分组计数（排除已删除）
     query.prepare(
         "SELECT t.source, COUNT(*) AS cnt "
         "FROM achievement a "
         "JOIN task t ON a.task_id = t.id "
-        "WHERE SUBSTR(a.create_time, 1, 4) = ? "
+        "WHERE t.status != ? AND SUBSTR(a.create_time, 1, 4) = ? "
         "GROUP BY t.source "
         "ORDER BY cnt DESC");
+    query.addBindValue(QStringLiteral("已删除"));
     query.addBindValue(QString::number(year));
     if (!query.exec()) {
         Logger::instance().error(QStringLiteral("AchievementDao::sourceCountByYear 失败: %1").arg(query.lastError().text()));

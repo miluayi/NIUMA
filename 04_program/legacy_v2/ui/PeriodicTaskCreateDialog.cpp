@@ -93,7 +93,7 @@ PeriodicTaskCreateDialog::PeriodicTaskCreateDialog(QWidget *parent)
     , periodValueSpin_(nullptr)
     , sourceCombo_(nullptr)
     , tagCombo_(nullptr)
-    , handlerEdit_(nullptr)
+    , handlerCombo_(nullptr)
     , reminderTimeEdit_(nullptr)
     , enabledCheck_(nullptr)
     , saveBtn_(nullptr)
@@ -105,6 +105,7 @@ PeriodicTaskCreateDialog::PeriodicTaskCreateDialog(QWidget *parent)
     setupUI();
     loadSources();
     loadTags();
+    loadHandlers();
     AppTheme::prepareWindow(*this);
 }
 
@@ -117,7 +118,7 @@ PeriodicTaskCreateDialog::PeriodicTaskCreateDialog(int id, QWidget *parent)
     , periodValueSpin_(nullptr)
     , sourceCombo_(nullptr)
     , tagCombo_(nullptr)
-    , handlerEdit_(nullptr)
+    , handlerCombo_(nullptr)
     , reminderTimeEdit_(nullptr)
     , enabledCheck_(nullptr)
     , saveBtn_(nullptr)
@@ -129,6 +130,7 @@ PeriodicTaskCreateDialog::PeriodicTaskCreateDialog(int id, QWidget *parent)
     setupUI();
     loadSources();
     loadTags();
+    loadHandlers();
     loadTemplateData();
     AppTheme::prepareWindow(*this);
 }
@@ -370,9 +372,17 @@ void PeriodicTaskCreateDialog::setupUI()
     grid3->setColumnStretch(1, 1);
 
     QLabel *handlerLabel = makeLabel(QStringLiteral("办理人"));
-    handlerEdit_ = new QLineEdit(bodyFrame);
-    handlerEdit_->setText(QStringLiteral("本人"));
-    handlerEdit_->setPlaceholderText(QStringLiteral("默认 本人"));
+    handlerCombo_ = new QComboBox(bodyFrame);
+    handlerCombo_->setObjectName(QStringLiteral("periodicHandlerCombo"));
+    handlerCombo_->setEditable(true);
+    handlerCombo_->setInsertPolicy(QComboBox::NoInsert);
+    handlerCombo_->lineEdit()->setPlaceholderText(QStringLiteral("输入或选择办理人（默认 本人）"));
+    {
+        QCompleter *completer = new QCompleter(handlerCombo_->model(), handlerCombo_);
+        completer->setFilterMode(Qt::MatchContains);
+        completer->setCaseSensitivity(Qt::CaseInsensitive);
+        handlerCombo_->setCompleter(completer);
+    }
 
     QLabel *reminderLabel = makeLabel(QStringLiteral("提醒时间"));
     reminderTimeEdit_ = new QTimeEdit(bodyFrame);
@@ -380,7 +390,7 @@ void PeriodicTaskCreateDialog::setupUI()
     reminderTimeEdit_->setTime(QTime(9, 0));  // 默认 09:00
 
     grid3->addWidget(handlerLabel, 0, 0);
-    grid3->addWidget(handlerEdit_, 1, 0);
+    grid3->addWidget(handlerCombo_, 1, 0);
     grid3->addWidget(reminderLabel, 0, 1);
     grid3->addWidget(reminderTimeEdit_, 1, 1);
     bodyLayout->addLayout(grid3);
@@ -473,6 +483,16 @@ void PeriodicTaskCreateDialog::loadTags()
     if (editingId_ == 0) tagCombo_->setCurrentText(QString());
 }
 
+void PeriodicTaskCreateDialog::loadHandlers()
+{
+    const QStringList handlers = PeriodicTaskUseCase().loadFormOptions().handlers;
+    handlerCombo_->addItems(handlers);
+    if (handlerCombo_->findText(QStringLiteral("本人")) < 0) {
+        handlerCombo_->insertItem(0, QStringLiteral("本人"));
+    }
+    handlerCombo_->setCurrentText(QStringLiteral("本人"));
+}
+
 void PeriodicTaskCreateDialog::loadTemplateData()
 {
     auto tmpl = PeriodicTaskUseCase().find(editingId_);
@@ -495,7 +515,7 @@ void PeriodicTaskCreateDialog::loadTemplateData()
     periodValueSpin_->setValue(originalTask_.periodValue > 0 ? originalTask_.periodValue : 1);
     sourceCombo_->setCurrentText(originalTask_.source);
     tagCombo_->setCurrentText(originalTask_.tag);
-    handlerEdit_->setText(originalTask_.handler.isEmpty() ? QStringLiteral("本人") : originalTask_.handler);
+    handlerCombo_->setCurrentText(originalTask_.handler.isEmpty() ? QStringLiteral("本人") : originalTask_.handler);
 
     // 恢复执行日选择
     if (originalTask_.targetDay > 0) {
@@ -704,7 +724,7 @@ PeriodicTask PeriodicTaskCreateDialog::getPeriodicTask() const
     tmpl.periodValue = periodValueSpin_->value();
     tmpl.source = sourceCombo_->currentText().trimmed();
     tmpl.tag = tagCombo_->currentText().trimmed();
-    tmpl.handler = handlerEdit_->text().trimmed();
+    tmpl.handler = handlerCombo_->currentText().trimmed();
     if (tmpl.handler.isEmpty()) {
         tmpl.handler = QStringLiteral("本人");
     }

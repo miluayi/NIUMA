@@ -37,6 +37,7 @@ class QLineEdit;
 class QListWidget;
 class QFrame;
 class QResizeEvent;
+class DetailAttachmentPanel;
 
 class TaskDetailView : public QDialog {
     Q_OBJECT
@@ -91,15 +92,17 @@ private:
     QTextEdit *descEdit_;
 
     // ---- 任务附件区 ----
-    QLabel *attachmentLabel_;
+    DetailAttachmentPanel *attachmentPanel_ = nullptr;
 
     // ---- 备注时间轴 ----
     QListWidget *remarksList_;
+    QLabel *remarksEmptyLabel_ = nullptr;
     QLineEdit *remarkInput_;
     QPushButton *addRemarkBtn_;
 
     // ---- 操作历史 ----
     QListWidget *historyList_;
+    QLabel *historyEmptyLabel_ = nullptr;
 
     // ---- 成果信息区 ----
     QFrame *achievementFrame_;

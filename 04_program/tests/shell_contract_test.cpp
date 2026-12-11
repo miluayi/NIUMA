@@ -27,6 +27,10 @@
 #include "PathUtil.h"
 #include "AppTheme.h"
 #include "TaskListView.h"
+#include "application/search/GlobalSearchUseCase.h"
+#include "database/ReferenceMaterialDao.h"
+#include "database/TaskDao.h"
+#include "widgets/TitleBar.h"
 #include "widgets/ToastWidget.h"
 #include "smooth_scroll_contract.h"
 #include "native_mouse_contract.h"
@@ -134,7 +138,8 @@ int main(int argc, char *argv[])
     if (!sidebar || sidebar->minimumWidth() != 184 || sidebar->maximumWidth() != 184) return 3;
     if (!workspace || workspace->count() != 8) return 4;
     auto *clearSearch = shellSearch ? shellSearch->findChild<QAction *>(QStringLiteral("shellSearchClearAction")) : nullptr;
-    if (!clearSearch || clearSearch->isVisible()) return 280;
+    auto *submitSearch = shellSearch ? shellSearch->findChild<QAction *>(QStringLiteral("shellSearchSubmitAction")) : nullptr;
+    if (!clearSearch || clearSearch->isVisible() || !submitSearch || !submitSearch->isVisible()) return 280;
     shellSearch->setText(QStringLiteral("清除按钮检查"));
     app.processEvents();
     const QImage clearIcon = clearSearch->icon().pixmap(16, 16).toImage();
@@ -147,6 +152,80 @@ int main(int argc, char *argv[])
         || !window.grab().save(QDir(qEnvironmentVariable("NIUMA_DATA_DIR")).filePath("shell-red-clear.png"))) return 281;
     clearSearch->trigger();
     if (!shellSearch->text().isEmpty() || clearSearch->isVisible()) return 282;
+
+    // V3.2.7: 验证全局 Top-5 相关性检索（排除已删除任务、合并任务与参考资料、按相关性排序）与候选下拉弹出
+    {
+        TaskDao gsTaskDao(DatabaseManager::instance().database());
+        ReferenceMaterialDao gsRefDao(DatabaseManager::instance().database());
+        Task exactTask;
+        exactTask.taskNo = QStringLiteral("20261211-901");
+        exactTask.title = QStringLiteral("季度专项审计");
+        exactTask.category = QStringLiteral("查");
+        exactTask.status = QStringLiteral("进行中");
+        exactTask.handler = QStringLiteral("本人");
+        exactTask.createTime = QDateTime::currentDateTime();
+        const int exactId = gsTaskDao.insert(exactTask);
+
+        Task descTask = exactTask;
+        descTask.taskNo = QStringLiteral("20261211-902");
+        descTask.title = QStringLiteral("日常台账核对");
+        descTask.description = QStringLiteral("配合开展季度专项审计复核");
+        const int descId = gsTaskDao.insert(descTask);
+
+        Task deletedTask = exactTask;
+        deletedTask.taskNo = QStringLiteral("20261211-903");
+        deletedTask.title = QStringLiteral("季度专项审计");
+        deletedTask.status = QStringLiteral("已删除");
+        const int deletedId = gsTaskDao.insert(deletedTask);
+
+        ReferenceMaterial gsRef;
+        gsRef.refNo = QStringLiteral("20261211-R01");
+        gsRef.name = QStringLiteral("季度专项审计操作手册");
+        gsRef.source = QStringLiteral("审计科");
+        gsRef.createTime = QDateTime::currentDateTime();
+        const int refId = gsRefDao.insert(gsRef);
+
+        if (exactId <= 0 || descId <= 0 || deletedId <= 0 || refId <= 0) return 290;
+
+        const GlobalSearchResponse resp = GlobalSearchUseCase().search(QStringLiteral("季度专项审计"), 5);
+        if (resp.totalCount != 3 || resp.taskCount != 2 || resp.referenceCount != 1
+            || resp.topItems.size() != 3
+            || resp.topItems.first().kind != GlobalSearchResult::Kind::Task
+            || resp.topItems.first().id != exactId
+            || resp.topItems.last().id != descId) {
+            return 291;
+        }
+        auto *tb = qobject_cast<TitleBar *>(const_cast<QWidget *>(titleBar));
+        if (!tb) return 292;
+        QList<TitleBar::SearchCandidate> popupItems;
+        for (const auto &item : resp.topItems) {
+            TitleBar::SearchCandidate c;
+            c.kind = item.kind == GlobalSearchResult::Kind::Reference ? 1 : 0;
+            c.id = item.id;
+            c.code = item.code;
+            c.title = item.title;
+            c.category = item.category;
+            c.status = item.status;
+            c.matchHint = item.matchHint;
+            c.isKey = item.isKey;
+            popupItems.append(c);
+        }
+        shellSearch->setFocus();
+        shellSearch->setText(QStringLiteral("季度专项审计"));
+        tb->setSearchCandidates(QStringLiteral("季度专项审计"), popupItems, resp.totalCount);
+        app.processEvents();
+        auto *searchPopup = window.findChild<QWidget *>(QStringLiteral("shellSearchPopup"));
+        if (!searchPopup || !searchPopup->isVisible()) return 293;
+        tb->hideSearchPopup();
+        clearSearch->trigger();
+        app.processEvents();
+        if (searchPopup->isVisible()) return 294;
+
+        gsTaskDao.deleteById(exactId);
+        gsTaskDao.deleteById(descId);
+        gsTaskDao.deleteById(deletedId);
+        gsRefDao.deleteById(refId);
+    }
     if (!statusBar || statusBar->minimumHeight() != 36 || statusBar->maximumHeight() != 36) return 5;
     if (!app.property("appUiFontFallback").isValid()
         || AppTheme::preferredFontFamily(QStringList{QStringLiteral("Segoe UI")})

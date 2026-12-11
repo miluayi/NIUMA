@@ -82,7 +82,7 @@ void RecycleBinView::setupUI()
     titleLabel->setObjectName("recycleBinTitle");
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     titleLayout->addWidget(titleLabel);
 
     QLabel *subtitleLabel = new QLabel(
@@ -90,7 +90,7 @@ void RecycleBinView::setupUI()
     subtitleLabel->setObjectName("recycleBinSubtitle");
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel->setFont(subtitleFont);
-    subtitleLabel->setStyleSheet("color:#0F172A;");
+    subtitleLabel->setStyleSheet("color:#475569;");
     titleLayout->addWidget(subtitleLabel);
 
     mainLayout->addLayout(titleLayout);
@@ -133,10 +133,14 @@ void RecycleBinView::setupToolbar(QVBoxLayout *mainLayout)
         "  border-radius:8px;"
         "  padding:8px 16px;"
         "  font-size:14px;"
-        "  font-weight:700;"
         "}"
         "QPushButton:hover {"
         "  background:#1D4ED8;"
+        "}"
+        "QPushButton:disabled {"
+        "  background:#E2E8F0;"
+        "  color:#94A3B8;"
+        "  border-color:#E2E8F0;"
         "}"
     );
     connect(restoreSelectedBtn_, &QPushButton::clicked, this, &RecycleBinView::onRestoreSelectedClicked);
@@ -154,10 +158,14 @@ void RecycleBinView::setupToolbar(QVBoxLayout *mainLayout)
         "  border-radius:8px;"
         "  padding:8px 16px;"
         "  font-size:14px;"
-        "  font-weight:700;"
         "}"
         "QPushButton:hover {"
         "  background:#B91C1C;"
+        "}"
+        "QPushButton:disabled {"
+        "  background:#E2E8F0;"
+        "  color:#94A3B8;"
+        "  border-color:#E2E8F0;"
         "}"
     );
     connect(deleteSelectedBtn_, &QPushButton::clicked, this, &RecycleBinView::onDeleteSelectedClicked);
@@ -179,6 +187,11 @@ void RecycleBinView::setupToolbar(QVBoxLayout *mainLayout)
         "QPushButton:hover {"
         "  background:#FEF2F2;"
         "  border-color:#FCA5A5;"
+        "}"
+        "QPushButton:disabled {"
+        "  background:#F8FAFC;"
+        "  color:#CBD5E1;"
+        "  border-color:#E2E8F0;"
         "}"
     );
     connect(emptyBtn_, &QPushButton::clicked, this, &RecycleBinView::onEmptyRecycleBinClicked);

@@ -31,8 +31,11 @@ class QComboBox;
 class QDateEdit;
 class QPushButton;
 class QLabel;
+class QResizeEvent;
+class QShowEvent;
 class QStandardItemModel;
 class PaginationWidget;
+class SearchStatusBanner;
 
 class ReferenceView : public QWidget {
     Q_OBJECT
@@ -42,6 +45,7 @@ public:
 
     void refresh();
     void showCreatedReference();
+    void searchFor(const QString &keyword, bool allYears = false);
 
 signals:
     void createReferenceClicked();
@@ -49,9 +53,12 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private slots:
     void onSearchClicked();
+    void onClearSearch();
     void onResetClicked();
     void onCreateReferenceClicked();
     void onOpenDirClicked();
@@ -73,9 +80,11 @@ private:
     QPushButton *resetBtn_;
 
     // 表格
+    SearchStatusBanner *searchBanner_ = nullptr;
     QTableView *tableView_;
     QStandardItemModel *model_;
     QLabel *emptyLabel_;
+    QPushButton *emptyClearBtn_ = nullptr;
 
     // 分页
     PaginationWidget *pagination_;
@@ -83,6 +92,8 @@ private:
     // 筛选状态
     ReferenceFilter filter_;
     bool dateRangeEdited_ = false;
+    bool userResizedName_ = false;
+    bool adjustingColumns_ = false;
 
     void setupUI();
     void setupFilterBar();
@@ -91,5 +102,7 @@ private:
     void applyFilterToModel();
     void resetFilter();
     void setColumnWidths();
+    void stretchNameColumn();
+    void positionEmptyClearButton();
     void updateEmptyState(int total);
 };

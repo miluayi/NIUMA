@@ -262,6 +262,7 @@ void AchievementDialog::setupUI()
 
     annualCheck_ = new QCheckBox(QStringLiteral("\u7EB3\u5165\u5E74\u5EA6\u6210\u679C"), bodyFrame);  // 纳入年度成果
     annualCheck_->setObjectName("achievementAnnualCheck");
+    annualCheck_->setChecked(!existing_.has_value());
     annualCheck_->setStyleSheet(
         "QCheckBox {"
         "  color: #0F172A;"
@@ -425,27 +426,27 @@ bool AchievementDialog::validateForm()
         return false;
     }
 
-    // 成果数量：空串默认 0，否则必须为合法整数
+    // 成果数量：空串默认 0，否则必须为非负整数
     QString countText = resultCountEdit_->text().trimmed();
     if (!countText.isEmpty()) {
         bool ok = false;
-        countText.toInt(&ok);
-        if (!ok) {
+        const int count = countText.toInt(&ok);
+        if (!ok || count < 0) {
             StyledMessageBox::warning(this, QStringLiteral("\u63D0\u793A"),
-                                 QStringLiteral("\u6210\u679C\u6570\u91CF\u5FC5\u987B\u4E3A\u6574\u6570"));  // 成果数量必须为整数
+                                 QStringLiteral("成果数量必须为非负整数"));
             resultCountEdit_->setFocus();
             return false;
         }
     }
 
-    // 成果金额：空串默认 0，否则必须为合法小数
+    // 成果金额：空串默认 0，否则必须为非负合法数字
     QString amountText = resultAmountEdit_->text().trimmed();
     if (!amountText.isEmpty()) {
         bool ok = false;
-        amountText.toDouble(&ok);
-        if (!ok) {
+        const double amount = amountText.toDouble(&ok);
+        if (!ok || amount < 0.0 || amountText.startsWith('-')) {
             StyledMessageBox::warning(this, QStringLiteral("\u63D0\u793A"),
-                                 QStringLiteral("\u6210\u679C\u91D1\u989D\u5FC5\u987B\u4E3A\u5408\u6CD5\u6570\u5B57"));  // 成果金额必须为合法数字
+                                 QStringLiteral("成果金额必须为非负合法数字"));
             resultAmountEdit_->setFocus();
             return false;
         }
@@ -523,8 +524,12 @@ void AchievementDialog::onSkipClicked()
 
 void AchievementDialog::keyPressEvent(QKeyEvent *event)
 {
-    // Enter / Return → 保存并完成
+    // 在多行说明框中按普通 Enter 允许换行，Ctrl+Enter 或其他控件按 Enter 则保存
     if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        if (descEdit_ && descEdit_->hasFocus() && !(event->modifiers() & Qt::ControlModifier)) {
+            QDialog::keyPressEvent(event);
+            return;
+        }
         onSaveClicked();
         return;
     }

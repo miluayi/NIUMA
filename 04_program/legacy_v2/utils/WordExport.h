@@ -9,6 +9,8 @@
  * 文档：task.md（年度导出）、PRD 13.2
  */
 #pragma once
+#include <QDate>
+#include <QPair>
 #include <QString>
 #include <QList>
 #include "../models/ExportConfig.h"
@@ -18,6 +20,16 @@ struct Task;
 
 class WordExport {
 public:
+    enum class ReportPeriod {
+        FullYear = 0,
+        Q1 = 1,
+        Q2 = 2,
+        Q3 = 3,
+        Q4 = 4,
+        FirstHalf = 5,
+        SecondHalf = 6
+    };
+
     struct ExportResult {
         bool success = false;
         QString errorMessage;
@@ -25,27 +37,25 @@ public:
         int itemCount = 0;
     };
 
-    /**
-     * @brief Export annual report to Word (.doc) file
-     * @param config Export configuration
-     * @param outputPath Target .doc file path
-     * @param year Year to export
-     * @return ExportResult
-     *
-     * Document structure:
-     * 1. Title page: report title + year
-     * 2. 重点工作开展情况: tasks with is_key_task=1, sorted by create_time
-     * 3. 专项工作情况: tasks grouped by tag
-     * 4. 主要工作成效: achievements with is_annual=1, including amount summary
-     */
+    static QPair<QDate, QDate> periodDateRange(int year, ReportPeriod period);
+    static QString periodDisplayName(int year, ReportPeriod period);
+    static QString periodFileTag(int year, ReportPeriod period);
+
     static ExportResult exportAnnualReport(const ExportConfig &config, const QString &outputPath, int year);
+    static ExportResult exportReport(const ExportConfig &config, const QString &outputPath,
+                                     int year, ReportPeriod period);
 
 private:
     static QString escapeHtml(const QString &text);
     static QString formatAmount(qint64 cents, const QString &unit);
-    static QString buildTitlePage(const ExportConfig &config, int year);
-    static QString buildKeyWorkSection(const QList<Task> &tasks, const ExportConfig &config);
-    static QString buildSpecialWorkSection(const QList<Task> &tasks, const ExportConfig &config);
-    static QString buildAchievementSection(const QList<Achievement> &achievements, const QList<Task> &tasks, const ExportConfig &config);
+    static QString buildTitlePage(const ExportConfig &config, int year, ReportPeriod period);
+    static QString buildKeyWorkSection(const QList<Task> &tasks, const ExportConfig &config, int sectionNo);
+    static QString buildSpecialWorkSection(const QList<Task> &tasks, const ExportConfig &config, int sectionNo);
+    static QString buildCategoryStatsSection(const QList<Task> &tasks, int sectionNo);
+    static QString buildSourceStatsSection(const QList<Task> &tasks, int sectionNo);
+    static QString buildAchievementSection(const QList<Achievement> &achievements,
+                                           const QList<Task> &tasks,
+                                           const ExportConfig &config,
+                                           int sectionNo);
     static QString wrapHtmlBody(const QString &bodyContent);
 };

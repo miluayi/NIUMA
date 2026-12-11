@@ -10,6 +10,7 @@
 struct PeriodicTaskFormOptions {
     QStringList sources;
     QStringList tags;
+    QStringList handlers;
 };
 
 class PeriodicTaskUseCase {

@@ -14,6 +14,7 @@
  */
 #include "TaskItemDelegate.h"
 
+#include <QApplication>
 #include <QDate>
 #include <QFont>
 #include <QFontMetrics>
@@ -30,6 +31,23 @@
 #include "utils/DateUtil.h"
 
 namespace {
+QFont appBodyFont() {
+    QFont font(QStringLiteral("Segoe UI"));
+    const int px = qApp ? qApp->property("appUiFontPixelSize").toInt() : 0;
+    font.setPixelSize(px > 0 ? px : 14);
+    const int weightIdx = qApp ? qApp->property("appUiFontWeight").toInt() : 0;
+    if (weightIdx == 1) {
+        font.setWeight(QFont::Medium);
+        font.setStyleName(QStringLiteral("Medium"));
+    } else if (weightIdx == 2) {
+        font.setWeight(QFont::DemiBold);
+        font.setStyleName(QStringLiteral("Semibold"));
+    } else {
+        font.setWeight(QFont::Normal);
+        font.setStyleName(QStringLiteral("Normal"));
+    }
+    return font;
+}
 QFont categoryFont() {
     QFont font(QStringLiteral("Segoe UI"));
     font.setPixelSize(14);
@@ -47,9 +65,9 @@ struct CategoryGlyph {
     QImage selected;
     QRect ink;
 };
-const CategoryGlyph &categoryGlyph(const QString &text,qreal scale,const QColor &background) {
+const CategoryGlyph &categoryGlyph(const QString &text,qreal scale,const QColor &foreground) {
     static QHash<QString,CategoryGlyph> cache;
-    const QString key=text+QLatin1Char('/')+QString::number(scale,'f',4)+background.name();
+    const QString key=text+QLatin1Char('/')+QString::number(scale,'f',4)+foreground.name();
     auto found=cache.constFind(key);
     if(found!=cache.cend()) return found.value();
     CategoryGlyph glyph;
@@ -57,25 +75,19 @@ const CategoryGlyph &categoryGlyph(const QString &text,qreal scale,const QColor 
     glyph.normal=QImage(qCeil((QFontMetricsF(font).horizontalAdvance(text)+32)*scale),qCeil(64*scale),QImage::Format_ARGB32_Premultiplied);
     glyph.normal.setDevicePixelRatio(scale);
     glyph.normal.fill(Qt::transparent);
-    {QPainter painter(&glyph.normal);painter.setFont(font);painter.setPen(Qt::black);
+    {QPainter painter(&glyph.normal);painter.setFont(font);painter.setPen(foreground);
         painter.setRenderHint(QPainter::TextAntialiasing);painter.drawText(QPointF(16,32),text);}
-    // Measure the rasterized ink once per glyph/DPI. Fractional scaling can
-    // make font-metric bounds differ from the pixels Qt actually paints.
-    QImage preview(glyph.normal.size(),QImage::Format_ARGB32_Premultiplied);
-    preview.setDevicePixelRatio(scale);
-    preview.fill(background);
-    {QPainter painter(&preview);painter.drawImage(QPointF(),glyph.normal);}
-    for(int y=0;y<preview.height();++y) for(int x=0;x<preview.width();++x) {
-        const QColor color=preview.pixelColor(x,y);
-        if(color.red()<70 && color.green()<70 && color.blue()<70)
+    // Measure rasterized ink directly from alpha channel once per glyph/DPI/color.
+    for(int y=0;y<glyph.normal.height();++y) for(int x=0;x<glyph.normal.width();++x) {
+        if(glyph.normal.pixelColor(x,y).alpha()>40)
             glyph.ink=glyph.ink.united(QRect(x,y,1,1));
     }
     glyph.selected=glyph.normal;
     {QPainter painter(&glyph.selected);painter.setCompositionMode(QPainter::CompositionMode_SourceIn);painter.fillRect(glyph.selected.rect(),Qt::white);}
     return cache.insert(key,glyph).value();
 }
-QPointF categoryGlyphOrigin(const QRect &cell,const QString &text,qreal scale,const QColor &background) {
-    const QRect ink=categoryGlyph(text,scale,background).ink;
+QPointF categoryGlyphOrigin(const QRect &cell,const QString &text,qreal scale,const QColor &foreground) {
+    const QRect ink=categoryGlyph(text,scale,foreground).ink;
     const QPointF center=categoryRect(cell,text).center()*scale;
     return QPointF(qRound(center.x()-ink.x()-ink.width()/2.0)/scale,
                    qRound(center.y()-ink.y()-ink.height()/2.0)/scale);
@@ -93,10 +105,7 @@ TaskItemDelegate::TaskItemDelegate(QObject *parent)
 
 CopyTextLayout TaskItemDelegate::copyTextLayout(const QStyleOptionViewItem &option,const QModelIndex &index) const
 {
-    QFont font(QStringLiteral("Segoe UI"));
-    font.setPixelSize(14);
-    font.setWeight(QFont::Normal);
-    font.setStyleName(QStringLiteral("Normal"));
+    const QFont font = appBodyFont();
     QString text=index.data().toString();
     if(index.column()==TaskTableModel::ColCategory)
         return categoryTextLayout(option.rect,text,option.widget ? option.widget->devicePixelRatioF() : 1);
@@ -173,10 +182,8 @@ void TaskItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opti
             // 普通文本，居中对齐
             QString text = index.data(Qt::DisplayRole).toString();
             painter->save();
-            painter->setPen(QColor("#0F172A"));
-            QFont font = option.font;
-            font.setPixelSize(14);
-            painter->setFont(font);
+            painter->setPen(QColor("#111827"));
+            painter->setFont(appBodyFont());
             painter->drawText(option.rect, Qt::AlignCenter, text);
             painter->restore();
             break;
@@ -193,10 +200,8 @@ void TaskItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &opti
             // 天数列：居中显示
             QString text = index.data(Qt::DisplayRole).toString();
             painter->save();
-            painter->setPen(QColor("#0F172A"));
-            QFont font = option.font;
-            font.setPixelSize(14);
-            painter->setFont(font);
+            painter->setPen(QColor("#111827"));
+            painter->setFont(appBodyFont());
             painter->drawText(option.rect, Qt::AlignCenter, text);
             painter->restore();
             break;
@@ -247,7 +252,7 @@ CopyTextLayout TaskItemDelegate::categoryTextLayout(const QRect &rect,const QStr
     document.setPlainText(category);
     const QSizeF size=document.size();
     const qreal ascent=document.firstBlock().layout()->lineAt(0).ascent();
-    return {category,font,QRectF(categoryGlyphOrigin(rect,category,scale,categoryBgColor(category))+QPointF(16,32-ascent),size),
+    return {category,font,QRectF(categoryGlyphOrigin(rect,category,scale,categoryTextColor(category))+QPointF(16,32-ascent),size),
         Qt::AlignLeft|Qt::AlignTop,false,0,false,true};
 }
 
@@ -262,9 +267,9 @@ void TaskItemDelegate::paintCategoryBadge(QPainter *painter, const QRect &rect,
     painter->setBrush(categoryBgColor(category));
     painter->drawRoundedRect(categoryRect(rect,category),6,6);
     const qreal scale=painter->device()->devicePixelRatioF();
-    const QColor background=categoryBgColor(category);
-    const auto &glyph=categoryGlyph(category,scale,background);
-    const QPointF origin=categoryGlyphOrigin(rect,category,scale,background);
+    const QColor foreground=categoryTextColor(category);
+    const auto &glyph=categoryGlyph(category,scale,foreground);
+    const QPointF origin=categoryGlyphOrigin(rect,category,scale,foreground);
     if (selected) painter->fillRect(QRectF(glyph.ink.x()/scale,glyph.ink.y()/scale,
         glyph.ink.width()/scale,glyph.ink.height()/scale).translated(origin).adjusted(-1,-1,1,1),QColor("#2463EB"));
     painter->drawImage(origin,selected ? glyph.selected : glyph.normal);
@@ -297,25 +302,24 @@ void TaskItemDelegate::paintTitle(QPainter *painter, const QRect &rect,
     painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
 
     QTextDocument doc;
-    QFont titleFont(QStringLiteral("Segoe UI"));
-    titleFont.setPixelSize(14);
-    titleFont.setWeight(QFont::Normal);
-    titleFont.setStyleName(QStringLiteral("Normal"));
+    const QFont titleFont = appBodyFont();
+    const int px = titleFont.pixelSize() > 0 ? titleFont.pixelSize() : 14;
+    const int cssWeight = titleFont.weight() == QFont::DemiBold ? 600
+        : (titleFont.weight() == QFont::Medium ? 500 : 400);
     doc.setDefaultFont(titleFont);
     doc.setDocumentMargin(0);
 
     QString html;
     if (isKeyTask) {
-        // 【重点】前缀：红色 #FA423E + 任务名称
         html = QStringLiteral(
-            "<span style=\"color:#FF0000;font-family:Segoe UI;font-size:14px;font-weight:400\">"
-            "\u3010\u91CD\u70B9\u3011</span>"  // 【重点】
-            "<span style=\"color:#0F172A;font-family:Segoe UI;font-size:14px;font-weight:400\">%1</span>"
-        ).arg(title.toHtmlEscaped());
+            "<span style=\"color:#DC2626;font-family:Segoe UI;font-size:%1px;font-weight:%2\">"
+            "\u3010\u91CD\u70B9\u3011</span>"
+            "<span style=\"color:#111827;font-family:Segoe UI;font-size:%1px;font-weight:%2\">%3</span>"
+        ).arg(px).arg(cssWeight).arg(title.toHtmlEscaped());
     } else {
         html = QStringLiteral(
-            "<span style=\"color:#0F172A;font-family:Segoe UI;font-size:14px;font-weight:400\">%1</span>"
-        ).arg(title.toHtmlEscaped());
+            "<span style=\"color:#111827;font-family:Segoe UI;font-size:%1px;font-weight:%2\">%3</span>"
+        ).arg(px).arg(cssWeight).arg(title.toHtmlEscaped());
     }
     doc.setHtml(html);
 
@@ -340,25 +344,21 @@ void TaskItemDelegate::paintDeadline(QPainter *painter, const QRect &rect,
 {
     painter->save();
 
-    QFont font = painter->font();
-    font.setPixelSize(14);
+    const QFont font = appBodyFont();
 
     if (!deadline.isValid()) {
         // 空值使用灰色占位符；非进行中任务的日期使用普通文本色。
-        painter->setPen(QColor(text == QStringLiteral("—") ? "#94A3B8" : "#0F172A"));
+        painter->setPen(QColor(text == QStringLiteral("—") ? "#94A3B8" : "#111827"));
         painter->setFont(font);
         painter->drawText(rect, Qt::AlignCenter, text);
     } else {
         int left = DateUtil::daysLeft(deadline);
         if (left <= 1) {
-            font.setWeight(QFont::Normal);
-            painter->setPen(QColor("#FF0000"));
+            painter->setPen(QColor("#DC2626"));
         } else if (left <= 3) {
-            font.setWeight(QFont::Normal);
             painter->setPen(QColor("#FAAD14"));
         } else {
-            // 正常显示
-            painter->setPen(QColor("#0F172A"));
+            painter->setPen(QColor("#111827"));
         }
         painter->setFont(font);
         painter->drawText(rect, Qt::AlignCenter, text);
@@ -375,11 +375,8 @@ void TaskItemDelegate::paintTaskNo(QPainter *painter, const QRect &rect,
                                    const QString &taskNo) const
 {
     painter->save();
-    QFont font(QStringLiteral("Segoe UI"));
-    font.setPixelSize(14);
-    font.setStyleName(QStringLiteral("Normal"));
-    painter->setFont(font);
-    painter->setPen(QColor("#0F172A"));
+    painter->setFont(appBodyFont());
+    painter->setPen(QColor("#475569"));
     painter->drawText(rect, Qt::AlignCenter, taskNo);
     painter->restore();
 }
@@ -436,18 +433,52 @@ void TaskItemDelegate::paintPill(QPainter *painter, const QRect &rect,
 QColor TaskItemDelegate::categoryBgColor(const QString &category)
 {
     if (category == QStringLiteral("\u50AC")) {  // 催
-        return QColor("#C586C0");
+        return QColor("#F5EBFF");
     }
     if (category == QStringLiteral("\u67E5")) {  // 查
-        return QColor("#DCDCAA");
+        return QColor("#EFF6FF");
     }
     if (category == QStringLiteral("\u62A5")) {  // 报
-        return QColor("#569CD6");
+        return QColor("#FFF7ED");
     }
     if (category == QStringLiteral("\u529E")) {  // 办
-        return QColor("#6A9955");
+        return QColor("#ECFDF5");
     }
-    return QColor("#EFF6FF");  // 默认蓝调
+    return QColor("#EFF6FF");
+}
+
+QColor TaskItemDelegate::categoryTextColor(const QString &category)
+{
+    if (category == QStringLiteral("\u50AC")) {  // 催
+        return QColor("#7E22CE");
+    }
+    if (category == QStringLiteral("\u67E5")) {  // 查
+        return QColor("#1D4ED8");
+    }
+    if (category == QStringLiteral("\u62A5")) {  // 报
+        return QColor("#C2410C");
+    }
+    if (category == QStringLiteral("\u529E")) {  // 办
+        return QColor("#047857");
+    }
+    return QColor("#1D4ED8");
+}
+
+QColor TaskItemDelegate::categoryAccentColor(const QString &category)
+{
+    if (category == QStringLiteral("\u50AC")) {  // 催
+        return QColor("#9333EA");
+    }
+    if (category == QStringLiteral("\u67E5")) {  // 查
+        return QColor("#2563EB");
+    }
+    if (category == QStringLiteral("\u62A5")) {  // 报
+        return QColor("#EA580C");
+    }
+    if (category == QStringLiteral("\u529E")) {  // 办
+        return QColor("#059669");
+    }
+    return QColor("#2463EB");
 }
 
 QColor TaskItemDelegate::statusBgColor(const QString &status) const

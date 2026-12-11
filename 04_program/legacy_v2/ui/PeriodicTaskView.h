@@ -41,9 +41,11 @@ public:
 signals:
     void createPeriodicTaskClicked();
     void editPeriodicTask(int id);
+    void generateTaskRequested(int id);
 
 private slots:
     void onCreateClicked();
+    void onGenerateClicked();
     void onEditClicked();
     void onDeleteClicked();
     void onEnabledToggled(bool checked);

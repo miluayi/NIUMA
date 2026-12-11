@@ -33,6 +33,17 @@
 #include "ui/widgets/TaskItemDelegate.h"
 #include "ui/widgets/CategoryBadge.h"
 
+namespace {
+// 窄窗口下允许标题优雅收缩而不挤歪右侧“标签/来源/截止日期”列；宽窗口下保持自然紧凑宽度。
+class HomeTitleLabel final : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override {
+        return QSize(48, QLabel::minimumSizeHint().height());
+    }
+};
+}
+
 // ============================================================================
 // 构造
 // ============================================================================
@@ -105,13 +116,13 @@ QFrame* HomeView::buildPageHeader()
     QLabel *titleLabel = new QLabel(QStringLiteral("\u9996\u9875"), header);  // 首页
     QFont titleFont(QStringLiteral("Segoe UI"), 22, QFont::Normal);
     titleLabel->setFont(titleFont);
-    titleLabel->setStyleSheet("color:#0F172A;");
+    titleLabel->setStyleSheet("color:#111827;");
     titleLayout->addWidget(titleLabel);
 
     subtitleLabel_ = new QLabel(header);
     QFont subtitleFont(QStringLiteral("Segoe UI"), 14);
     subtitleLabel_->setFont(subtitleFont);
-    subtitleLabel_->setStyleSheet("color:#0F172A;");
+    subtitleLabel_->setStyleSheet("color:#475569;");
     titleLayout->addWidget(subtitleLabel_);
     updateDateSubtitle();
 
@@ -182,7 +193,7 @@ QFrame* HomeView::buildFocusArea()
         QStringLiteral("\u4ECE\u4E0B\u65B9\u8FDB\u884C\u4E2D\u4EFB\u52A1\u6311\u9009\u4ECA\u5929\u8981\u4E13\u6CE8\u7684\u4E8B\u9879"),
         area);  // 从下方进行中任务挑选今天要专注的事项
     focusEmptyLabel_->setAlignment(Qt::AlignCenter);
-    focusEmptyLabel_->setStyleSheet("color:#0F172A; font-size:15px; padding:20px;");
+    focusEmptyLabel_->setStyleSheet("color:#64748B; font-size:15px; padding:20px;");
     focusEmptyLabel_->setVisible(false);
     layout->addWidget(focusEmptyLabel_);
 
@@ -561,7 +572,7 @@ void HomeView::loadInProgressTasks()
         auto *emptyState = new QLabel(QStringLiteral("目前没有任务，请添加任务"));
         emptyState->setObjectName(QStringLiteral("InProgressEmptyState"));
         emptyState->setAlignment(Qt::AlignCenter);
-        emptyState->setStyleSheet(QStringLiteral("color:#000000; background:transparent; font-size:14px;"));
+        emptyState->setStyleSheet(QStringLiteral("color:#64748B; background:transparent; font-size:14px;"));
         inProgressListLayout_->addWidget(emptyState, 1);
         return;
     }
@@ -1014,18 +1025,19 @@ QFrame* HomeView::createCategoryTag(const QString &category)
 
 QLabel* HomeView::createTaskNameLabel(const Task &task, bool redIfOverdue)
 {
-    QLabel *label = new QLabel();
+    QLabel *label = new HomeTitleLabel();
     label->setObjectName(QStringLiteral("appUiTaskTitle"));
     label->setTextFormat(Qt::RichText);
+    label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     label->setStyleSheet(QStringLiteral("background:transparent; border:none;"));
     label->setProperty("appUiNoLabelReset", true);
 
-    QString baseColor = redIfOverdue ? QStringLiteral("#DC2626") : QStringLiteral("#0F172A");
+    QString baseColor = redIfOverdue ? QStringLiteral("#DC2626") : QStringLiteral("#111827");
     QString html;
     if (task.isKeyTask) {
-        // 【重点】红色前缀 + 任务名
+        // 【重点】现代朱红前缀 + 任务名
         html = QStringLiteral(
-            "<span style=\"color:#FF0000; font-weight:400;\">\u3010\u91CD\u70B9\u3011</span> "
+            "<span style=\"color:#DC2626; font-weight:400;\">\u3010\u91CD\u70B9\u3011</span> "
             "<span style=\"color:%1;\">%2</span>"
         ).arg(baseColor, task.title.toHtmlEscaped());
     } else {
@@ -1048,8 +1060,8 @@ QLabel* HomeView::createDeadlineLabel(const Task &task, QWidget *parent)
     label->setFixedWidth(102);
     label->setAlignment(Qt::AlignCenter);
     const int daysLeft = QDate::currentDate().daysTo(task.deadline);
-    const char *color = task.deadline.isValid() && daysLeft <= 1 ? "#FF0000"
-        : task.deadline.isValid() && daysLeft <= 3 ? "#FAAD14" : "#0F172A";
+    const char *color = task.deadline.isValid() && daysLeft <= 1 ? "#DC2626"
+        : task.deadline.isValid() && daysLeft <= 3 ? "#FAAD14" : "#111827";
     label->setStyleSheet(QStringLiteral(
         "color:%1; font-size:14px; background:transparent; border:none;").arg(color));
     label->setProperty("appUiNoLabelReset", true);

@@ -520,6 +520,32 @@ int TaskDao::countByDateRange(const QDate &start, const QDate &end)
     return 0;
 }
 
+int TaskDao::countCompletedInDateRange(const QDate &start, const QDate &end)
+{
+    QSqlQuery query(db_);
+    if (start.isValid() && end.isValid()) {
+        query.prepare(
+            "SELECT COUNT(*) FROM task "
+            "WHERE status = ? "
+            "AND SUBSTR(COALESCE(NULLIF(finish_time, ''), create_time), 1, 10) >= ? "
+            "AND SUBSTR(COALESCE(NULLIF(finish_time, ''), create_time), 1, 10) <= ?");
+        query.addBindValue(QStringLiteral("已完成"));
+        query.addBindValue(start.toString(QStringLiteral("yyyy-MM-dd")));
+        query.addBindValue(end.toString(QStringLiteral("yyyy-MM-dd")));
+    } else {
+        query.prepare("SELECT COUNT(*) FROM task WHERE status = ?");
+        query.addBindValue(QStringLiteral("已完成"));
+    }
+    if (!query.exec()) {
+        Logger::instance().error(QStringLiteral("TaskDao::countCompletedInDateRange 失败: %1").arg(query.lastError().text()));
+        return 0;
+    }
+    if (query.next()) {
+        return query.value(0).toInt();
+    }
+    return 0;
+}
+
 // ============================================================================
 // Phase 6 统计方法
 // ============================================================================
